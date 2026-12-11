@@ -15,6 +15,16 @@
 static const char *xbe_path = "game/default.xbe";
 static const char *game_dir = "game";
 
+/* Emulated MCPX APU.
+ *
+ * The Windows entry point already brings this up when RECOMP_AC97_READY is
+ * set, but the POSIX one never did. Without it g_apu_state stays NULL, the
+ * toolkit's MMIO fault router declines every trapped APU register access, and
+ * the trap surfaces as SIGBUS the moment DirectSound touches the DSP. */
+typedef struct MCPXAPUState MCPXAPUState;
+extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
+extern MCPXAPUState *g_apu_state;
+
 static void on_guest_fault(int sig, siginfo_t *info, void *context)
 {
     if (info && xbox_PosixMmioFault(context, (uintptr_t)info->si_addr))
@@ -95,6 +105,16 @@ static int boot_and_run(void)
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("[BOOT] Memory offset: %td\n", xbox_GetMemoryOffset());
 
+    /* The APU model must exist before any trapped register is touched. Gated
+     * on the same variable that unmaps the registers: a trap with no model
+     * declines every access, and a model nothing traps into never sees a
+     * register. */
+    if (getenv("RECOMP_AC97_READY")) {
+        g_apu_state = mcpx_apu_init_standalone((uint8_t *)xbox_GetMemoryBase());
+        fprintf(stderr, "[BOOT] emulated APU %s\n",
+                g_apu_state ? "up" : "FAILED to initialise");
+    }
+
     printf("[BOOT] Initializing Xbox kernel...\n");
     xbox_kernel_init();
 
@@ -131,6 +151,15 @@ int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
+
+    /* This title's DirectSound init cannot complete against a zeroed AC'97
+     * codec: DirectSoundCreate returns DSERR_NODRIVER, the engine leaves its
+     * sound pointer NULL, and the null propagates into a crash. The toolkit's
+     * AC'97/APU emulation is what makes the codec and DSP handshake answer,
+     * so it is on by default here. RECOMP_AC97_DISABLE restores the old
+     * behaviour for debugging. */
+    if (!getenv("RECOMP_AC97_READY") && !getenv("RECOMP_AC97_DISABLE"))
+        setenv("RECOMP_AC97_READY", "1", 1);
 
     if (argc > 1)
         xbe_path = argv[1];

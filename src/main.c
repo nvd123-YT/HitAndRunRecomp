@@ -303,6 +303,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
 
+    /* This title's DirectSound init cannot complete against a zeroed AC'97
+     * codec: DirectSoundCreate returns DSERR_NODRIVER, the engine leaves its
+     * sound pointer NULL, and the null propagates into a crash. The toolkit's
+     * AC'97/APU emulation is what makes the codec and DSP handshake answer,
+     * so it is on by default here. RECOMP_AC97_DISABLE restores the old
+     * behaviour for debugging. */
+    if (!getenv("RECOMP_AC97_READY") && !getenv("RECOMP_AC97_DISABLE"))
+        _putenv_s("RECOMP_AC97_READY", "1");
+
     printf("=== YOUR_GAME_NAME - Static Recompilation ===\n");
     printf("Loading XBE...\n");
 
