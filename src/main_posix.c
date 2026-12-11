@@ -26,6 +26,7 @@ extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern MCPXAPUState *g_apu_state;
 extern int xbox_Nv2aMirrorFence(uint32_t device_ptr_va, uint32_t put_off,
                                uint32_t get_ptr_off);
+extern int xbox_Nv2aGlBackendInit(void);
 
 static void on_guest_fault(int sig, siginfo_t *info, void *context)
 {
@@ -139,6 +140,12 @@ static int boot_and_run(void)
     printf("[BOOT] Initializing kernel imports...\n");
     xbox_kernel_bridge_init();
 
+    /* The GPU back end must exist before the title's D3D device submits its
+     * first pushbuffer. Registration is all this does; the OpenGL context is
+     * created lazily on the executor's thread by the first clear. */
+    if (xbox_Nv2aGlBackendInit())
+        printf("[BOOT] OpenGL render back end is active.\n");
+
     printf("[BOOT] Setting Xbox stack...\n");
     g_esp = XBOX_STACK_TOP;
 
@@ -175,6 +182,21 @@ int main(int argc, char **argv)
      * behaviour for debugging. */
     if (!getenv("RECOMP_AC97_READY") && !getenv("RECOMP_AC97_DISABLE"))
         setenv("RECOMP_AC97_READY", "1", 1);
+
+    /* A playable default: render through the pushbuffer executor, let the
+     * window show the result, and pace swaps to the display. Each is still
+     * an environment switch for debugging (RECOMP_PB_EXEC=0 etc.). */
+    if (!getenv("RECOMP_PB_EXEC") && !getenv("RECOMP_PB_EXEC_OFF"))
+        setenv("RECOMP_PB_EXEC", "1", 1);
+    if (!getenv("RECOMP_VBLANK"))
+        setenv("RECOMP_VBLANK", "paced", 1);
+    if (!getenv("RECOMP_FB_WINDOW") && !getenv("RECOMP_HEADLESS"))
+        setenv("RECOMP_FB_WINDOW", "1", 1);
+    /* Keyboard as pad 0: without it the title's PRESS START never happens
+     * on a machine with no controller. Enter is Start, Z/X/C/V are A/B/X/Y.
+     * RECOMP_KEYBOARD=0 turns it off for a real pad. */
+    if (!getenv("RECOMP_KEYBOARD"))
+        setenv("RECOMP_KEYBOARD", "1", 1);
 
     if (argc > 1)
         xbe_path = argv[1];
