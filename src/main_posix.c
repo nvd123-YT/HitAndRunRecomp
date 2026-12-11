@@ -1,0 +1,147 @@
+#define _DARWIN_C_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <signal.h>
+
+#include <xbox/xboxrecomp.h>
+#include <video_player.h>
+#include "recomp_types.h"
+#include "recomp_funcs.h"
+
+static const char *xbe_path = "game/default.xbe";
+static const char *game_dir = "game";
+
+static void on_guest_fault(int sig, siginfo_t *info, void *context)
+{
+    if (info && xbox_PosixMmioFault(context, (uintptr_t)info->si_addr))
+        return;
+
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static int install_fault_handlers(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+
+    sigemptyset(&sa.sa_mask);
+    sa.sa_sigaction = on_guest_fault;
+    sa.sa_flags = SA_SIGINFO;
+
+    if (sigaction(SIGSEGV, &sa, NULL) != 0)
+        return -1;
+
+    if (sigaction(SIGBUS, &sa, NULL) != 0)
+        return -1;
+
+    return 0;
+}
+
+static int boot_and_run(void)
+{
+    FILE *file;
+    void *xbe_data;
+    size_t xbe_size;
+    long file_size;
+
+    printf("\n=== The Simpsons: Hit & Run - Xbox Static Recomp ===\n");
+    printf("[BOOT] Loading %s\n", xbe_path);
+
+    file = fopen(xbe_path, "rb");
+    if (!file) {
+        perror("[BOOT] Cannot open default.xbe");
+        return 1;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0 ||
+        (file_size = ftell(file)) <= 0 ||
+        fseek(file, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "[BOOT] Invalid XBE file.\n");
+        fclose(file);
+        return 1;
+    }
+
+    xbe_size = (size_t)file_size;
+    xbe_data = malloc(xbe_size);
+
+    if (!xbe_data) {
+        fprintf(stderr, "[BOOT] Not enough memory for XBE.\n");
+        fclose(file);
+        return 1;
+    }
+
+    if (fread(xbe_data, 1, xbe_size, file) != xbe_size) {
+        fprintf(stderr, "[BOOT] Could not read XBE completely.\n");
+        fclose(file);
+        free(xbe_data);
+        return 1;
+    }
+
+    fclose(file);
+
+    printf("[BOOT] Initializing Xbox memory layout...\n");
+
+    if (!xbox_MemoryLayoutInit(xbe_data, xbe_size)) {
+        fprintf(stderr, "[BOOT] Xbox memory initialization failed.\n");
+        free(xbe_data);
+        return 1;
+    }
+
+    g_xbox_mem_offset = xbox_GetMemoryOffset();
+    printf("[BOOT] Memory offset: %td\n", xbox_GetMemoryOffset());
+
+    printf("[BOOT] Initializing Xbox kernel...\n");
+    xbox_kernel_init();
+
+    printf("[BOOT] Configuring game file paths...\n");
+    xbox_path_init(game_dir, NULL);
+
+    printf("[BOOT] Initializing kernel imports...\n");
+    xbox_kernel_bridge_init();
+
+    printf("[BOOT] Setting Xbox stack...\n");
+    g_esp = XBOX_STACK_TOP;
+
+    printf("[BOOT] Initializing function dispatch...\n");
+    if (!recomp_dispatch_init()) {
+        fprintf(stderr,
+                "[BOOT] Using fallback binary-search dispatch.\n");
+    }
+
+    xbox_WatchdogStart();
+
+    printf("\n[BOOT] Calling Xbox entry point: 0x00124989\n\n");
+    xbe_entry_point();
+
+    printf("\n[BOOT] Game entry point returned.\n");
+
+    xbox_kernel_shutdown();
+    xbox_MemoryLayoutShutdown();
+    free(xbe_data);
+
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    if (argc > 1)
+        xbe_path = argv[1];
+
+    if (argc > 2)
+        game_dir = argv[2];
+
+    if (install_fault_handlers() != 0) {
+        perror("[BOOT] Could not install fault handlers");
+        return 1;
+    }
+
+    return xbox_HostWindowMain(boot_and_run);
+}
