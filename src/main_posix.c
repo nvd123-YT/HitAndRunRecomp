@@ -24,6 +24,8 @@ static const char *game_dir = "game";
 typedef struct MCPXAPUState MCPXAPUState;
 extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern MCPXAPUState *g_apu_state;
+extern int xbox_Nv2aMirrorFence(uint32_t device_ptr_va, uint32_t put_off,
+                               uint32_t get_ptr_off);
 
 static void on_guest_fault(int sig, siginfo_t *info, void *context)
 {
@@ -104,6 +106,19 @@ static int boot_and_run(void)
 
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("[BOOT] Memory offset: %td\n", xbox_GetMemoryOffset());
+
+    /* D3D8's pushbuffer completion fence.
+     *
+     * The title keeps its submitted position at device+0x2C and a pointer to
+     * the GPU's completion word at device+0x30 (a word in contiguous memory).
+     * Its submit path spins until that word catches up, and nothing here moves
+     * it: the console's GPU does. The pushbuffer is executed synchronously at
+     * submit, so "everything submitted has been consumed" is the true state,
+     * and the runtime's fence mirror publishes it into the title's own word.
+     *
+     * 0x00232C68 is this title's D3D device pointer storage; the two offsets
+     * are the fields its kick path reads. */
+    xbox_Nv2aMirrorFence(0x00232C68u, 0x2C, 0x30);
 
     /* The APU model must exist before any trapped register is touched. Gated
      * on the same variable that unmaps the registers: a trap with no model

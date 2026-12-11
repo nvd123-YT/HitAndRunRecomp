@@ -219,6 +219,8 @@ static void print_guest_context(void *rip)
 typedef struct MCPXAPUState MCPXAPUState;
 extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern MCPXAPUState *g_apu_state;
+extern int xbox_Nv2aMirrorFence(uint32_t device_ptr_va, uint32_t put_off,
+                               uint32_t get_ptr_off);
 
 static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 {
@@ -344,6 +346,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
+
+    /* D3D8's pushbuffer completion fence.
+     *
+     * The title keeps its submitted position at device+0x2C and a pointer to
+     * the GPU's completion word at device+0x30. Its submit path spins until
+     * that word catches up, and nothing here moves it: the console's GPU does.
+     * The pushbuffer is executed synchronously at submit, so publishing
+     * "everything submitted has been consumed" into the title's own word is
+     * the true state, and it is what lets the frame loop advance.
+     *
+     * 0x00232C68 is this title's D3D device pointer storage; the two offsets
+     * are the fields its kick path reads. */
+    xbox_Nv2aMirrorFence(0x00232C68u, 0x2C, 0x30);
 
     /* Bring up the emulated APU.
      *
