@@ -30,6 +30,8 @@ extern int xbox_Nv2aMirrorFence(uint32_t device_ptr_va, uint32_t put_off,
 extern void xbox_kernel_set_ordinal_remap(const unsigned short *map,
                                           int count);
 extern int xbox_Nv2aGlBackendInit(void);
+extern void xbox_EmuRegisterThread(void);
+extern void xbox_EmuUnregisterThread(void);
 
 static void on_guest_fault(int sig, siginfo_t *info, void *context)
 {
@@ -188,7 +190,9 @@ static int boot_and_run(void)
     xbox_WatchdogStart();
 
     printf("\n[BOOT] Calling Xbox entry point: 0x00124989\n\n");
+    xbox_EmuRegisterThread();   /* save-state parking counts the guest main thread */
     xbe_entry_point();
+    xbox_EmuUnregisterThread();
 
     printf("\n[BOOT] Game entry point returned.\n");
 
