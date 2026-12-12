@@ -157,6 +157,17 @@ extern void sub_000A18A0(void);   /* arms ring1 acc: [ring1+0x10]=0 */
 extern void sub_000A1890(void);
 extern void sub_000A18B0(void);
 extern void sub_000A1880(void);
+extern void sub_000A08D0(void);   /* frontend mgr: creates A17D0 object */
+extern void sub_000A0D50(void);   /* frontend mgr event handler */
+extern void sub_0007D100(void);   /* evmgr event dispatch */
+extern void sub_0007C950(void);   /* evmgr focused-listener selector */
+extern void sub_000A1110(void);
+extern void sub_000A1480(void);
+extern void sub_000A1490(void);
+extern void sub_000A12E0(void);
+extern void sub_000A1260(void);
+extern void sub_000A14B0(void);
+extern void sub_000778A0(void);
 
 static int trace_load_on(void)
 {
@@ -183,6 +194,7 @@ static uint32_t trace_guest32(uint32_t va)
  * is the singleton at guest 0x3564AC: +5 (byte) exit flag, +0x3C queue
  * pointer whose +0x18 is the queued count, +0x4C the FB4C40 lock object. */
 static uint32_t trace_tick_obj;
+static uint32_t trace_fe_obj;
 static void trace_watch_arm(uint32_t tickobj);
 
 static void trace_dump_singleton(const char *where)
@@ -218,6 +230,18 @@ static void trace_dump_singleton(const char *where)
     fprintf(stderr, "  [TRACE] %s gate4FC8=0x%08X gate4FCC=0x%08X acc4D54=%u\n",
             where, trace_guest32(0x2E4FC8u), trace_guest32(0x2E4FCCu),
             trace_guest32(0x2E4D54u));
+    if (trace_fe_obj && trace_fe_obj < 0x80000000u) {
+        uint32_t f0 = trace_guest32(trace_fe_obj + 0xF0);
+        fprintf(stderr,
+                "  [TRACE] %s fe=0x%08X +F0=0x%08X vtF0=0x%08X "
+                "+F4=0x%08X +F8=0x%08X +FC=%u +100cnt=%u\n",
+                where, trace_fe_obj, f0,
+                f0 ? trace_guest32(f0) : 0,
+                trace_guest32(trace_fe_obj + 0xF4),
+                trace_guest32(trace_fe_obj + 0xF8),
+                trace_guest32(trace_fe_obj + 0xFC),
+                trace_guest32(trace_fe_obj + 0x120));
+    }
     {
         static int ev_shown;
         uint32_t ev = trace_guest32(0x2E59DCu);
@@ -621,6 +645,7 @@ static void trace_guest_stack(const char *where)
                     ? trace_guest32(trace_tick_obj + 8) : 0;        \
         uint32_t pre_tail = trace_tick_obj                          \
                     ? trace_guest32(trace_tick_obj + 0xC) : 0;      \
+        if ((VA) == 0x000A0D50u) trace_fe_obj = g_ecx;             \
         if ((VA) == 0x00044E80u) { trace_tick_obj = g_ecx;          \
             if (k <= 300)                                           \
                 fprintf(stderr, "  [TRACE] tick #%llu head=%u "     \
@@ -630,11 +655,13 @@ static void trace_guest_stack(const char *where)
                         trace_guest32(g_esp + 4)); }                \
         if (k <= 40 || (fb4c && k <= 100000) || semv) {             \
             fprintf(stderr, "[TRACE] tid=%lu enter 0x%08X #%llu "    \
-                    "ecx=0x%08X esp=0x%08X\n", tid, (VA), k,        \
-                    g_ecx, g_esp);                                  \
+                    "ecx=0x%08X esp=0x%08X arg1=0x%08X\n", tid, (VA), k, \
+                    g_ecx, g_esp, trace_guest32(g_esp + 4));        \
             if ((VA) == 0x00044E80u && k <= 3)                      \
                 trace_dump_singleton("tick-in");                    \
             if (fb4c) trace_guest_stack("lock");                    \
+            if ((VA) == 0x000A0D50u && k <= 5)                      \
+                trace_guest_stack("a0d50-caller");                  \
             fflush(stderr);                                         \
         }                                                           \
         ORIG();                                                     \
@@ -709,6 +736,17 @@ TRACE_WRAP(trace_a18a0,  0x000A18A0u, sub_000A18A0)
 TRACE_WRAP(trace_a1890,  0x000A1890u, sub_000A1890)
 TRACE_WRAP(trace_a18b0,  0x000A18B0u, sub_000A18B0)
 TRACE_WRAP(trace_a1880,  0x000A1880u, sub_000A1880)
+TRACE_WRAP(trace_a08d0,  0x000A08D0u, sub_000A08D0)
+TRACE_WRAP(trace_a0d50,  0x000A0D50u, sub_000A0D50)
+TRACE_WRAP(trace_7d100,  0x0007D100u, sub_0007D100)
+TRACE_WRAP(trace_7c950,  0x0007C950u, sub_0007C950)
+TRACE_WRAP(trace_a1110,  0x000A1110u, sub_000A1110)
+TRACE_WRAP(trace_a1480,  0x000A1480u, sub_000A1480)
+TRACE_WRAP(trace_a1490,  0x000A1490u, sub_000A1490)
+TRACE_WRAP(trace_a12e0,  0x000A12E0u, sub_000A12E0)
+TRACE_WRAP(trace_a1260,  0x000A1260u, sub_000A1260)
+TRACE_WRAP(trace_a14b0,  0x000A14B0u, sub_000A14B0)
+TRACE_WRAP(trace_778a0,  0x000778A0u, sub_000778A0)
 
 /* Direct-call counts. Only reached when built with RECOMP_CALL_PROFILE;
  * harmless otherwise (nothing calls it). Watched VAs are the loading
@@ -824,6 +862,17 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x000A1890u: return (recomp_func_t)trace_a1890;
         case 0x000A18B0u: return (recomp_func_t)trace_a18b0;
         case 0x000A1880u: return (recomp_func_t)trace_a1880;
+        case 0x000A08D0u: return (recomp_func_t)trace_a08d0;
+        case 0x000A0D50u: return (recomp_func_t)trace_a0d50;
+        case 0x0007D100u: return (recomp_func_t)trace_7d100;
+        case 0x0007C950u: return (recomp_func_t)trace_7c950;
+        case 0x000A1110u: return (recomp_func_t)trace_a1110;
+        case 0x000A1480u: return (recomp_func_t)trace_a1480;
+        case 0x000A1490u: return (recomp_func_t)trace_a1490;
+        case 0x000A12E0u: return (recomp_func_t)trace_a12e0;
+        case 0x000A1260u: return (recomp_func_t)trace_a1260;
+        case 0x000A14B0u: return (recomp_func_t)trace_a14b0;
+        case 0x000778A0u: return (recomp_func_t)trace_778a0;
         default: break;
         }
     }
