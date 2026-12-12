@@ -175,6 +175,9 @@ extern void sub_000785D0(void);
 extern void sub_000783E0(void);   /* child tick by index */
 extern void sub_00041460(void);   /* ring1+8 vt+0: sets flags14 bit1/bit2 */
 extern void sub_0007C600(void);   /* evmgr state-arm creator */
+extern void sub_00080210(void);   /* frontend handler: case 0x3D requests ring 3/5/8 */
+extern void sub_0007DC30(void);   /* screen child event dispatcher (show/hide/tick) */
+extern void sub_00079800(void);   /* generic screen event handler */
 extern void sub_001FB605(void);   /* screen lookup by name (cdecl, 5 args) */
 extern void sub_00182700(void);   /* assert helper (cdecl, 3 args) */
 extern recomp_func_t recomp_lookup(uint32_t xbox_va);
@@ -834,10 +837,27 @@ static void trace_guest_stack(const char *where)
                 trace_guest_stack("a08d0-caller");                  \
             if ((VA) == 0x00041460u && k <= 5)                      \
                 trace_guest_stack("41460-caller");                  \
+            if ((VA) == 0x00080210u && k <= 40)                     \
+                fprintf(stderr, "  [TRACE] 80210 this=0x%08X "          \
+                        "byte%02X=%02X byte134=%02X F4=%08X FC=%u\n",  \
+                        g_ecx, 0x134,                                  \
+                        trace_guest32(g_ecx + 0x134) & 0xFFu,          \
+                        trace_guest32(g_ecx + 0x134) & 0xFFu,          \
+                        trace_guest32(g_ecx + 0xF4),                   \
+                        trace_guest32(g_ecx + 0xFC));                  \
             if ((VA) == 0x0007C600u && k <= 5)                      \
                 trace_guest_stack("7c600-caller");                  \
             fflush(stderr);                                         \
         }                                                           \
+        if ((VA) == 0x00080210u && trace_guest32(g_esp + 4) != 0) {  \
+            fprintf(stderr, "  [TRACE] 80210 event=0x%08X arg2=0x%08X "  \
+                    "byte134=%02X FC=%u F4=%08X\n",                    \
+                    trace_guest32(g_esp + 4), trace_guest32(g_esp + 8),\
+                    trace_guest32(g_ecx + 0x134) & 0xFFu,              \
+                    trace_guest32(g_ecx + 0xFC),                        \
+                    trace_guest32(g_ecx + 0xF4));                       \
+            fflush(stderr);                                             \
+        }                                                               \
         ORIG();                                                     \
         if (watchring && trace_tick_obj) {                            \
             uint32_t now_head = trace_guest32(trace_tick_obj + 8);    \
@@ -928,13 +948,15 @@ TRACE_WRAP(trace_785d0,  0x000785D0u, sub_000785D0)
 TRACE_WRAP(trace_783e0,  0x000783E0u, sub_000783E0)
 TRACE_WRAP(trace_41460,  0x00041460u, sub_00041460)
 TRACE_WRAP(trace_7c600,  0x0007C600u, sub_0007C600)
+TRACE_WRAP(trace_7dc30,  0x0007DC30u, sub_0007DC30)
+TRACE_WRAP(trace_79800,  0x00079800u, sub_00079800)
 
 /* Direct-call counts. Only reached when built with RECOMP_CALL_PROFILE;
  * harmless otherwise (nothing calls it). Watched VAs are the loading
  * loop (sub_0004FCF0), its done-flag setter (sub_0004FDC0), the tick
  * (sub_00044E80), the per-frame timer reads in the loop (sub_001833E0),
  * and the queue processor (sub_001F3CE0). */
-static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00050C10u, 0x0012D3C0u, 0x0012D450u, 0x000783E0u, 0x000784C0u, 0x00078670u, 0x00078800u, 0x00078960u, 0x0007C600u, 0x0008A890u, 0x000A18D0u, 0x000772E0u, 0x00041460u, 0x000413F0u, 0x00041610u, 0x000413B0u, 0x001DAA30u, 0x001FB605u, 0x0007D2E0u, 0x0008AD50u, 0x0008A3B0u, 0x000A14B0u, 0x000A1490u, 0x00077170u, 0x00077020u, 0x000771A0u, 0x00077200u, 0x000A4B20u, 0x000A5070u, 0x000A5140u, 0x000A4BA0u, 0x000A4F20u, 0x00071EE0u, 0x00071C70u, 0x00071C30u, 0x001A9410u, 0x001A52F0u, 0x001A5330u, 0x001A52C0u, 0x00237160u, 0x001A6690u, 0x001A6660u, 0x001AACe0u, 0x001A65D0u, 0x0024C672u, 0x001AACB0u, 0x001A60C0u, 0x001AB230u, 0x001AB6C0u, 0x001A51B0u, 0x000419C0u, 0x0006F680u, 0x0006FE80u, 0x0007CB40u, 0x0007CBD0u, 0x0007CC60u, 0x0007CCF0u, 0x0007CD80u, 0x000425E0u, 0x00043950u, 0x00043350u, 0x00044520u, 0x00017430u, 0x00018E60u, 0x00019760u, 0x0001FC60u, 0x00020C50u, 0x000277D0u, 0x00027F70u, 0x00028220u, 0x0002B520u, 0x0002BC00u, 0x00030550u, 0x00030750u, 0x00031E30u, 0x00031F00u, 0x00036CB0u, 0x000370D0u, 0x00037F50u, 0x00039170u, 0x00039D60u, 0x00039E90u, 0x00039FF0u, 0x0003A020u, 0x0003A130u, 0x0003A220u, 0x0003AA70u, 0x0003ACA0u, 0x0003AE90u, 0x0003AFA0u, 0x0003B1D0u, 0x0003B2B0u, 0x0003CF3Fu, 0x0003D980u, 0x00042050u, 0x000469C0u, 0x00046A60u, 0x00046D10u, 0x00047640u, 0x00047B30u, 0x00047BD0u, 0x00048794u, 0x0004A870u, 0x0004B650u, 0x0004DB64u, 0x0004DDC9u, 0x00050280u, 0x00050360u, 0x000505D0u, 0x00050890u, 0x00051720u, 0x000528B0u, 0x00053730u, 0x0005A0B0u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
+static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00050C10u, 0x0012D3C0u, 0x0012D450u, 0x000783E0u, 0x000784C0u, 0x00078670u, 0x00078800u, 0x00078960u, 0x0007C600u, 0x0008A890u, 0x000A18D0u, 0x000772E0u, 0x00041460u, 0x000413F0u, 0x00041610u, 0x000413B0u, 0x001DAA30u, 0x001FB605u, 0x0007D2E0u, 0x0008AD50u, 0x0008A3B0u, 0x000A14B0u, 0x000A1490u, 0x00077170u, 0x00077020u, 0x000771A0u, 0x00077200u, 0x000A4B20u, 0x000A5070u, 0x000A5140u, 0x000A4BA0u, 0x000A4F20u, 0x00071EE0u, 0x00071C70u, 0x00071C30u, 0x001A9410u, 0x001A52F0u, 0x00080210u, 0x0007DC30u, 0x00079800u, 0x001A5330u, 0x001A52C0u, 0x00237160u, 0x001A6690u, 0x001A6660u, 0x001AACe0u, 0x001A65D0u, 0x0024C672u, 0x001AACB0u, 0x001A60C0u, 0x001AB230u, 0x001AB6C0u, 0x001A51B0u, 0x000419C0u, 0x0006F680u, 0x0006FE80u, 0x0007CB40u, 0x0007CBD0u, 0x0007CC60u, 0x0007CCF0u, 0x0007CD80u, 0x000425E0u, 0x00043950u, 0x00043350u, 0x00044520u, 0x00017430u, 0x00018E60u, 0x00019760u, 0x0001FC60u, 0x00020C50u, 0x000277D0u, 0x00027F70u, 0x00028220u, 0x0002B520u, 0x0002BC00u, 0x00030550u, 0x00030750u, 0x00031E30u, 0x00031F00u, 0x00036CB0u, 0x000370D0u, 0x00037F50u, 0x00039170u, 0x00039D60u, 0x00039E90u, 0x00039FF0u, 0x0003A020u, 0x0003A130u, 0x0003A220u, 0x0003AA70u, 0x0003ACA0u, 0x0003AE90u, 0x0003AFA0u, 0x0003B1D0u, 0x0003B2B0u, 0x0003CF3Fu, 0x0003D980u, 0x00042050u, 0x000469C0u, 0x00046A60u, 0x00046D10u, 0x00047640u, 0x00047B30u, 0x00047BD0u, 0x00048794u, 0x0004A870u, 0x0004B650u, 0x0004DB64u, 0x0004DDC9u, 0x00050280u, 0x00050360u, 0x000505D0u, 0x00050890u, 0x00051720u, 0x000528B0u, 0x00053730u, 0x0005A0B0u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
 static unsigned long long s_watch_counts[sizeof(s_watch_vas) / sizeof(s_watch_vas[0])];
 
 void recomp_call_profile_hit(uint32_t va)
@@ -1708,7 +1730,6 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x00076400u: return (recomp_func_t)trace_76400;
         case 0x00064340u: return (recomp_func_t)trace_64340;
         case 0x0007DFE0u: return (recomp_func_t)trace_7dfe0;
-        case 0x00080210u: return (recomp_func_t)trace_80210;
         case 0x0008A4B0u: return (recomp_func_t)trace_8a4b0;
         case 0x0004FC70u: return (recomp_func_t)trace_4fc70;
         case 0x000A18A0u: return (recomp_func_t)trace_a18a0;
@@ -1733,6 +1754,9 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x000783E0u: return (recomp_func_t)trace_783e0;
         case 0x00041460u: return (recomp_func_t)trace_41460;
         case 0x0007C600u: return (recomp_func_t)trace_7c600;
+        case 0x00080210u: return (recomp_func_t)trace_80210;
+        case 0x0007DC30u: return (recomp_func_t)trace_7dc30;
+        case 0x00079800u: return (recomp_func_t)trace_79800;
         default: break;
         }
     }
