@@ -158,7 +158,7 @@ jobs:
           PYEOF
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /tmp/appimagetool
           chmod +x /tmp/appimagetool
-          /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: HitAndRunRecomp-Linux-x86_64
