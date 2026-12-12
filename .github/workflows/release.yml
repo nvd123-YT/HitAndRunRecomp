@@ -69,16 +69,14 @@ jobs:
       - name: Install SDL2/TTF via vcpkg
         run: vcpkg install sdl2 sdl2-ttf freetype --triplet x64-windows
       - name: Build game
-        shell: bash
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build --config Release --parallel 4
       - name: Build launcher
-        shell: bash
         run: |
-          cmake -B build-launcher -S launcher -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -B build-launcher -S launcher -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build-launcher --config Release --parallel 4
       - name: Stage portable zip
         shell: bash
@@ -110,7 +108,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libsdl2-dev libsdl2-ttf-dev libfreetype-dev patchelf file
+          sudo apt-get install -y cmake ninja-build libsdl2-dev libsdl2-ttf-dev libfreetype-dev libepoxy-dev patchelf file
       - name: Build game
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
