@@ -235,7 +235,19 @@ static void trace_dump_singleton(const char *where)
             where, trace_guest32(0x2E4FC8u), trace_guest32(0x2E4FCCu),
             trace_guest32(0x2E4D54u));
     if (trace_fe_obj && trace_fe_obj < 0x80000000u) {
+        static int fe_scan_done;
         uint32_t f0 = trace_guest32(trace_fe_obj + 0xF0);
+        if (!fe_scan_done) {
+            uint32_t va;
+            fe_scan_done = 1;
+            fprintf(stderr, "  [TRACE] fe singleton scan for 0x%08X:",
+                    trace_fe_obj);
+            for (va = 0x2C1500u; va < 0x360000u; va += 4) {
+                if (trace_guest32(va) == trace_fe_obj)
+                    fprintf(stderr, " %08X", va);
+            }
+            fprintf(stderr, "\n");
+        }
         fprintf(stderr,
                 "  [TRACE] %s fe=0x%08X +F0=0x%08X vtF0=0x%08X "
                 "+F4=0x%08X +F8=0x%08X +FC=%u +100cnt=%u\n",
@@ -263,9 +275,11 @@ static void trace_dump_singleton(const char *where)
             uint32_t arr = trace_guest32(ev + 0x30);
             fprintf(stderr,
                     "  [TRACE] %s evmgr state10=%u n30=%u arr30=%08X "
+                    "f40=%08X f44=%08X "
                     "entries=%08X %08X %08X %08X %08X %08X %08X %08X\n",
                     where, trace_guest32(ev + 0x10),
                     trace_guest32(ev + 0x34), arr,
+                    trace_guest32(ev + 0x40), trace_guest32(ev + 0x44),
                     arr ? trace_guest32(arr) : 0,
                     arr ? trace_guest32(arr + 4) : 0,
                     arr ? trace_guest32(arr + 8) : 0,
@@ -274,6 +288,16 @@ static void trace_dump_singleton(const char *where)
                     arr ? trace_guest32(arr + 20) : 0,
                     arr ? trace_guest32(arr + 24) : 0,
                     arr ? trace_guest32(arr + 28) : 0);
+            {
+                int s2;
+                fprintf(stderr, "  [TRACE] %s evmgr slots20:", where);
+                for (s2 = 0; s2 < 12; s2++) {
+                    uint32_t ent = trace_guest32(ev + 0x20 + (uint32_t)s2 * 4u);
+                    fprintf(stderr, " %08X",
+                            ent && ent < 0x80000000u ? trace_guest32(ent) : 0);
+                }
+                fprintf(stderr, "\n");
+            }
             if (arr) {
                 uint32_t nn = trace_guest32(ev + 0x34);
                 uint32_t ii;
@@ -328,6 +352,16 @@ static void trace_dump_singleton(const char *where)
     }
     {
         static int vt_shown;
+        uint32_t o4 = obj && obj < 0x80000000u ? trace_guest32(obj + 4) : 0;
+        if (!vt_shown && o4 && o4 < 0x80000000u) {
+            int s;
+            fprintf(stderr, "  [TRACE] obj+4=0x%08X vt=0x%08X:", o4,
+                    trace_guest32(o4));
+            for (s = 0; s < 10; s++)
+                fprintf(stderr, " %08X",
+                        trace_guest32(trace_guest32(o4) + (uint32_t)s * 4u));
+            fprintf(stderr, "\n");
+        }
         uint32_t oa = obj && obj < 0x80000000u ? trace_guest32(obj + 8) : 0;
         uint32_t ob = obj && obj < 0x80000000u ? trace_guest32(obj + 0x10) : 0;
         int s;
@@ -676,6 +710,8 @@ static void trace_guest_stack(const char *where)
             if (fb4c) trace_guest_stack("lock");                    \
             if ((VA) == 0x000A0D50u && k <= 5)                      \
                 trace_guest_stack("a0d50-caller");                  \
+            if ((VA) == 0x000A08D0u && k <= 2)                      \
+                trace_guest_stack("a08d0-caller");                  \
             fflush(stderr);                                         \
         }                                                           \
         ORIG();                                                     \
