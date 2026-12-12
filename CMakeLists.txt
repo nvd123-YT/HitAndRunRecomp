@@ -5,8 +5,15 @@ project(simpsons_hit_and_run_recomp C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# Toolkit location: a sibling checkout (../xboxrecomp) in developer trees,
+# else the vendored submodule (./xboxrecomp, fork nvd123-YT/xboxrecomp).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp/CMakeLists.txt")
+    set(XBOXRECOMP_DEFAULT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp")
+else()
+    set(XBOXRECOMP_DEFAULT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/xboxrecomp")
+endif()
 set(XBOXRECOMP_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp"
+    "${XBOXRECOMP_DEFAULT_DIR}"
     CACHE PATH "Path to the XboxRecomp toolkit")
 
 set(XBOXRECOMP_BUILD_TESTS OFF CACHE BOOL
