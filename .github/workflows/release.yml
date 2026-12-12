@@ -12,7 +12,7 @@ on:
 
 jobs:
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +61,7 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,25 +77,25 @@ jobs:
           }
           "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "vcpkg root: $root"
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
       - name: Build game
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release `
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-          cmake --build build --config Release --parallel 4
+          cmake --build build --parallel 4
       - name: Build launcher
         run: |
           cmake -B build-launcher -S launcher -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-          cmake --build build-launcher --config Release --parallel 4
+          cmake --build build-launcher --parallel 4
       - name: Stage portable zip
         shell: bash
         run: |
           set -e
           mkdir -p dist
-          cp build/Release/simpsons_hit_and_run_recomp.exe dist/ || cp build/simpsons_hit_and_run_recomp.exe dist/
-          cp build-launcher/Release/HitAndRunRecompLauncher.exe dist/ 2>/dev/null \
-            || cp build-launcher/HitAndRunRecompLauncher.exe dist/ \
-            || cp build-launcher/Release/hr_launcher.exe dist/HitAndRunRecompLauncher.exe
+          cp build/simpsons_hit_and_run_recomp.exe dist/
+          cp build-launcher/HitAndRunRecompLauncher.exe dist/
           for dll in SDL2.dll SDL2_ttf.dll freetype.dll; do
             cp "$VCPKG_ROOT/installed/x64-windows/bin/$dll" dist/ || true
           done
@@ -156,6 +156,8 @@ jobs:
           png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
           open('AppDir/hitandrun.png','wb').write(png)
           PYEOF
+          ln -s usr/bin/HitAndRunRecompLauncher AppDir/AppRun
+          chmod +x AppDir/AppRun
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /tmp/appimagetool
           chmod +x /tmp/appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x86_64.AppImage
