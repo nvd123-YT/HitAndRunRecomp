@@ -68,6 +68,15 @@ jobs:
           submodules: recursive
       - name: Install SDL2/TTF via vcpkg
         run: vcpkg install sdl2 sdl2-ttf freetype --triplet x64-windows
+      - name: Locate vcpkg
+        id: vcpkg
+        run: |
+          $root = $env:VCPKG_ROOT
+          if (-not $root -or -not (Test-Path "$root\scripts\buildsystems\vcpkg.cmake")) {
+            $root = Split-Path (Get-Command vcpkg).Source
+          }
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "vcpkg root: $root"
       - name: Build game
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release `
