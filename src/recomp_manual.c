@@ -178,6 +178,7 @@ extern void sub_0007C600(void);   /* evmgr state-arm creator */
 extern void sub_00080210(void);   /* frontend handler: case 0x3D requests ring 3/5/8 */
 extern void sub_0007DC30(void);   /* screen child event dispatcher (show/hide/tick) */
 extern void sub_00079800(void);   /* generic screen event handler */
+extern void sub_000A0050(void);   /* screen child event forwarder (posts +0x14 event) */
 extern void sub_001FB605(void);   /* screen lookup by name (cdecl, 5 args) */
 extern void sub_00182700(void);   /* assert helper (cdecl, 3 args) */
 extern recomp_func_t recomp_lookup(uint32_t xbox_va);
@@ -195,7 +196,11 @@ static int trace_load_on(void)
 
 static uint32_t trace_guest32(uint32_t va)
 {
-    if (!g_xbox_mem_offset || va >= 0x80000000u)
+    /* Guest RAM is 64MB; the MCPX aperture lives at 0xFE800000 in a
+     * separate mapping this offset arithmetic does not reach. The old
+     * 0x80000000 bound let a wild pointer field (seen mid-construction
+     * in the vidmgr dump) fault outside the mapping. */
+    if (!g_xbox_mem_offset || va >= 0x04000000u)
         return 0;
     return *(const volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + va);
 }
@@ -215,9 +220,9 @@ static void trace_dump_singleton(const char *where)
 {
     uint32_t obj = trace_guest32(0x2E4FD8u);
     uint32_t wobj = trace_guest32(0x3564ACu);
-    uint32_t wq = wobj && wobj < 0x80000000u ? trace_guest32(wobj + 0x3Cu) : 0;
+    uint32_t wq = wobj && wobj < 0x04000000u ? trace_guest32(wobj + 0x3Cu) : 0;
 
-    if (!obj || obj >= 0x80000000u) {
+    if (!obj || obj >= 0x04000000u) {
         fprintf(stderr, "  [TRACE] %s loadobj=0x%08X (unset)\n", where, obj);
     } else {
         fprintf(stderr,
@@ -244,7 +249,7 @@ static void trace_dump_singleton(const char *where)
     fprintf(stderr, "  [TRACE] %s gate4FC8=0x%08X gate4FCC=0x%08X acc4D54=%u\n",
             where, trace_guest32(0x2E4FC8u), trace_guest32(0x2E4FCCu),
             trace_guest32(0x2E4D54u));
-    if (trace_fe_obj && trace_fe_obj < 0x80000000u) {
+    if (trace_fe_obj && trace_fe_obj < 0x04000000u) {
         static int fe_scan_done;
         uint32_t f0 = trace_guest32(trace_fe_obj + 0xF0);
         if (!fe_scan_done) {
@@ -284,7 +289,7 @@ static void trace_dump_singleton(const char *where)
     {
         static int ev_shown;
         uint32_t ev = trace_guest32(0x2E59DCu);
-        if (!ev_shown && ev && ev < 0x80000000u) {
+        if (!ev_shown && ev && ev < 0x04000000u) {
             int s;
             ev_shown = 1;
             fprintf(stderr, "  [TRACE] evmgr59DC=0x%08X vt=0x%08X:",
@@ -294,7 +299,7 @@ static void trace_dump_singleton(const char *where)
                         trace_guest32(trace_guest32(ev) + (uint32_t)s * 4u));
             fprintf(stderr, "\n");
         }
-        if (ev && ev < 0x80000000u) {
+        if (ev && ev < 0x04000000u) {
             uint32_t arr = trace_guest32(ev + 0x30);
             fprintf(stderr,
                     "  [TRACE] %s evmgr state10=%u n30=%u arr30=%08X "
@@ -322,7 +327,7 @@ static void trace_dump_singleton(const char *where)
                 for (s2 = 0; s2 < 12; s2++) {
                     uint32_t ent = trace_guest32(ev + 0x20 + (uint32_t)s2 * 4u);
                     fprintf(stderr, " %08X",
-                            ent && ent < 0x80000000u ? trace_guest32(ent) : 0);
+                            ent && ent < 0x04000000u ? trace_guest32(ent) : 0);
                 }
                 fprintf(stderr, "\n");
             }
@@ -353,7 +358,7 @@ static void trace_dump_singleton(const char *where)
     }
     {
         uint32_t s5ec8 = trace_guest32(0x2E5EC8u);
-        if (s5ec8 && s5ec8 < 0x80000000u)
+        if (s5ec8 && s5ec8 < 0x04000000u)
             fprintf(stderr,
                     "  [TRACE] %s s5EC8=0x%08X f8=%u byte1B4=0x%02X "
                     "vt=0x%08X\n",
@@ -363,7 +368,7 @@ static void trace_dump_singleton(const char *where)
     }
     {
         uint32_t mgr = trace_guest32(0x2E5988u);
-        if (mgr && mgr < 0x80000000u) {
+        if (mgr && mgr < 0x04000000u) {
             uint32_t idx = trace_guest32(mgr + 0x48);
             fprintf(stderr,
                     "  [TRACE] %s mgr5988=0x%08X idx48=%u push4C=%u entry=0x%08X "
@@ -387,7 +392,7 @@ static void trace_dump_singleton(const char *where)
             }
         {
             uint32_t m54 = trace_guest32(mgr + 0x54u);
-            if (m54 && m54 < 0x80000000u)
+            if (m54 && m54 < 0x04000000u)
                 fprintf(stderr,
                         "  [TRACE] %s mgr54=0x%08X vt=0x%08X state4=%u f8=0x%08X fC=%u f10=0x%08X f14=0x%08X\n",
                         where, m54, trace_guest32(m54), trace_guest32(m54 + 4),
@@ -395,7 +400,7 @@ static void trace_dump_singleton(const char *where)
                         trace_guest32(m54 + 0x10), trace_guest32(m54 + 0x14));
             {
                 uint32_t mv = trace_guest32(m54 + 0x30u);
-                if (mv && mv < 0x80000000u)
+                if (mv && mv < 0x04000000u)
                     fprintf(stderr,
                             "  [TRACE] %s movie30=0x%08X vt=0x%08X vt30=0x%08X f20=%u f1C=%u f48=%u f54=%u f58=%u f68=%u f6C=%u f74=%u\n",
                             where, mv, trace_guest32(mv),
@@ -406,7 +411,7 @@ static void trace_dump_singleton(const char *where)
                             trace_guest32(mv + 0x74u));
                 {
                     uint32_t bh = trace_guest32(mv + 0x24u);
-                    if (bh && bh < 0x80000000u)
+                    if (bh && bh < 0x04000000u)
                         fprintf(stderr,
                                 "  [TRACE] %s binkh=0x%08X fC8=%u f10=%u pausedFC=%u f270=%u f27C=%u f2B4=%u f2F8=%u\n",
                                 where, bh, trace_guest32(mv + 8),
@@ -416,7 +421,7 @@ static void trace_dump_singleton(const char *where)
                 }
             }
             uint32_t m64 = trace_guest32(mgr + 0x64u);
-            if (m64 && m64 < 0x80000000u)
+            if (m64 && m64 < 0x04000000u)
                 fprintf(stderr,
                         "  [TRACE] %s mgr64=0x%08X vt=0x%08X state4=%u f8=%u fC=%u f10=%u\n",
                         where, m64, trace_guest32(m64), trace_guest32(m64 + 4),
@@ -430,8 +435,8 @@ static void trace_dump_singleton(const char *where)
     }
     {
         static int vt_shown;
-        uint32_t o4 = obj && obj < 0x80000000u ? trace_guest32(obj + 4) : 0;
-        if (!vt_shown && o4 && o4 < 0x80000000u) {
+        uint32_t o4 = obj && obj < 0x04000000u ? trace_guest32(obj + 4) : 0;
+        if (!vt_shown && o4 && o4 < 0x04000000u) {
             int s;
             fprintf(stderr, "  [TRACE] obj+4=0x%08X vt=0x%08X:", o4,
                     trace_guest32(o4));
@@ -440,8 +445,8 @@ static void trace_dump_singleton(const char *where)
                         trace_guest32(trace_guest32(o4) + (uint32_t)s * 4u));
             fprintf(stderr, "\n");
         }
-        uint32_t oa = obj && obj < 0x80000000u ? trace_guest32(obj + 8) : 0;
-        uint32_t ob = obj && obj < 0x80000000u ? trace_guest32(obj + 0x10) : 0;
+        uint32_t oa = obj && obj < 0x04000000u ? trace_guest32(obj + 8) : 0;
+        uint32_t ob = obj && obj < 0x04000000u ? trace_guest32(obj + 0x10) : 0;
         int s;
         if (!vt_shown && oa && ob) {
             vt_shown = 1;
@@ -462,7 +467,7 @@ static void trace_dump_singleton(const char *where)
          * Entry: +4 started, +0x80 loader obj, +0x8C completion cb obj,
          * +0x90 completion arg. Dump first 16 entries. */
         uint32_t q = trace_guest32(0x2E4FACu);
-        if (q && q < 0x80000000u) {
+        if (q && q < 0x04000000u) {
             int i;
             fprintf(stderr,
                     "  [TRACE] %s asyncq=0x%08X head=%u tail=%u startb=%u byteAD=%u\n",
@@ -479,15 +484,15 @@ static void trace_dump_singleton(const char *where)
                         "lvt4=0x%08X cb=0x%08X cbvt0=0x%08X cbarg=0x%08X\n",
                         where, i, trace_guest32(e + 4) & 0xFFu,
                         (const char *)((uintptr_t)g_xbox_mem_offset + e + 4), ld,
-                        ld && ld < 0x80000000u ? trace_guest32(trace_guest32(ld) + 4) : 0, cb,
-                        cb && cb < 0x80000000u ? trace_guest32(trace_guest32(cb)) : 0,
+                        ld && ld < 0x04000000u ? trace_guest32(trace_guest32(ld) + 4) : 0, cb,
+                        cb && cb < 0x04000000u ? trace_guest32(trace_guest32(cb)) : 0,
                         trace_guest32(e + 0x94u));
             }
         }
     }
     {
         uint32_t vm = trace_guest32(0x3550A4u);
-        if (vm && vm < 0x80000000u) {
+        if (vm && vm < 0x04000000u) {
             uint32_t vvt = trace_guest32(vm);
             fprintf(stderr,
                     "  [TRACE] %s vidmgr=0x%08X vt=0x%08X vt2C=0x%08X vt28=0x%08X vt24=0x%08X\n",
@@ -528,7 +533,7 @@ static void trace_dump_singleton(const char *where)
             fprintf(stderr, "\n");
             {
                 uint32_t r1 = trace_guest32(t + 0x24);
-                if (r1 && r1 < 0x80000000u)
+                if (r1 && r1 < 0x04000000u)
                     fprintf(stderr,
                             "  [TRACE] %s ring1=0x%08X acc10=%u flags14=0x%02X "
                             "byteC=0x%02X dwordC=0x%08X\n",
@@ -546,7 +551,7 @@ static void trace_dump_singleton(const char *where)
             fprintf(stderr, "\n");
         }
     }
-    if (!wobj || wobj >= 0x80000000u) {
+    if (!wobj || wobj >= 0x04000000u) {
         fprintf(stderr, "  [TRACE] %s workerobj=0x%08X (unset)\n", where, wobj);
     } else {
         fprintf(stderr,
@@ -557,7 +562,7 @@ static void trace_dump_singleton(const char *where)
                 trace_guest32(wobj + 8), trace_guest32(wobj + 0xC),
                 trace_guest32(wobj + 0x10), trace_guest32(wobj + 0x30),
                 trace_guest32(wobj + 0x34), wq,
-                wq && wq < 0x80000000u ? trace_guest32(wq + 0x18) : 0,
+                wq && wq < 0x04000000u ? trace_guest32(wq + 0x18) : 0,
                 trace_guest32(wobj + 0x4C));
         fprintf(stderr, "  [TRACE] %s worker vt+4C=0x%08X vt+30=0x%08X vt+8=0x%08X vt+C=0x%08X\n",
                 where, trace_guest32(trace_guest32(wobj) + 0x4C),
@@ -749,7 +754,7 @@ static void trace_watch_arm(uint32_t tickobj)
     if (!e || !*e || *e == '0')
         return;
     r1 = trace_guest32(tickobj + 0x24);
-    if (!r1 || r1 >= 0x80000000u)
+    if (!r1 || r1 >= 0x04000000u)
         return;
     acc = (uintptr_t)g_xbox_mem_offset + r1 + 0x10;
     s_watch_page = acc & ~(uintptr_t)4095;
@@ -837,6 +842,15 @@ static void trace_guest_stack(const char *where)
                 trace_guest_stack("a08d0-caller");                  \
             if ((VA) == 0x00041460u && k <= 5)                      \
                 trace_guest_stack("41460-caller");                  \
+            if ((VA) == 0x000A0050u) {                                \
+                fprintf(stderr, "  [TRACE] A0050 this=0x%08X "          \
+                        "ev14=%08X a18=%08X a1C=%08X a24=%08X\n",      \
+                        g_ecx, trace_guest32(g_ecx + 0x14),            \
+                        trace_guest32(g_ecx + 0x18),                    \
+                        trace_guest32(g_ecx + 0x1C),                    \
+                        trace_guest32(g_ecx + 0x24));                   \
+                fflush(stderr);                                         \
+            }                                                           \
             if ((VA) == 0x00080210u && k <= 40)                     \
                 fprintf(stderr, "  [TRACE] 80210 this=0x%08X "          \
                         "byte%02X=%02X byte134=%02X F4=%08X FC=%u\n",  \
@@ -857,6 +871,7 @@ static void trace_guest_stack(const char *where)
                     trace_guest32(g_ecx + 0xFC),                        \
                     trace_guest32(g_ecx + 0xF4));                       \
             fflush(stderr);                                             \
+            trace_guest_stack("80210-event-caller");                    \
         }                                                               \
         ORIG();                                                     \
         if (watchring && trace_tick_obj) {                            \
@@ -950,13 +965,14 @@ TRACE_WRAP(trace_41460,  0x00041460u, sub_00041460)
 TRACE_WRAP(trace_7c600,  0x0007C600u, sub_0007C600)
 TRACE_WRAP(trace_7dc30,  0x0007DC30u, sub_0007DC30)
 TRACE_WRAP(trace_79800,  0x00079800u, sub_00079800)
+TRACE_WRAP(trace_a0050,  0x000A0050u, sub_000A0050)
 
 /* Direct-call counts. Only reached when built with RECOMP_CALL_PROFILE;
  * harmless otherwise (nothing calls it). Watched VAs are the loading
  * loop (sub_0004FCF0), its done-flag setter (sub_0004FDC0), the tick
  * (sub_00044E80), the per-frame timer reads in the loop (sub_001833E0),
  * and the queue processor (sub_001F3CE0). */
-static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00050C10u, 0x0012D3C0u, 0x0012D450u, 0x000783E0u, 0x000784C0u, 0x00078670u, 0x00078800u, 0x00078960u, 0x0007C600u, 0x0008A890u, 0x000A18D0u, 0x000772E0u, 0x00041460u, 0x000413F0u, 0x00041610u, 0x000413B0u, 0x001DAA30u, 0x001FB605u, 0x0007D2E0u, 0x0008AD50u, 0x0008A3B0u, 0x000A14B0u, 0x000A1490u, 0x00077170u, 0x00077020u, 0x000771A0u, 0x00077200u, 0x000A4B20u, 0x000A5070u, 0x000A5140u, 0x000A4BA0u, 0x000A4F20u, 0x00071EE0u, 0x00071C70u, 0x00071C30u, 0x001A9410u, 0x001A52F0u, 0x00080210u, 0x0007DC30u, 0x00079800u, 0x001A5330u, 0x001A52C0u, 0x00237160u, 0x001A6690u, 0x001A6660u, 0x001AACe0u, 0x001A65D0u, 0x0024C672u, 0x001AACB0u, 0x001A60C0u, 0x001AB230u, 0x001AB6C0u, 0x001A51B0u, 0x000419C0u, 0x0006F680u, 0x0006FE80u, 0x0007CB40u, 0x0007CBD0u, 0x0007CC60u, 0x0007CCF0u, 0x0007CD80u, 0x000425E0u, 0x00043950u, 0x00043350u, 0x00044520u, 0x00017430u, 0x00018E60u, 0x00019760u, 0x0001FC60u, 0x00020C50u, 0x000277D0u, 0x00027F70u, 0x00028220u, 0x0002B520u, 0x0002BC00u, 0x00030550u, 0x00030750u, 0x00031E30u, 0x00031F00u, 0x00036CB0u, 0x000370D0u, 0x00037F50u, 0x00039170u, 0x00039D60u, 0x00039E90u, 0x00039FF0u, 0x0003A020u, 0x0003A130u, 0x0003A220u, 0x0003AA70u, 0x0003ACA0u, 0x0003AE90u, 0x0003AFA0u, 0x0003B1D0u, 0x0003B2B0u, 0x0003CF3Fu, 0x0003D980u, 0x00042050u, 0x000469C0u, 0x00046A60u, 0x00046D10u, 0x00047640u, 0x00047B30u, 0x00047BD0u, 0x00048794u, 0x0004A870u, 0x0004B650u, 0x0004DB64u, 0x0004DDC9u, 0x00050280u, 0x00050360u, 0x000505D0u, 0x00050890u, 0x00051720u, 0x000528B0u, 0x00053730u, 0x0005A0B0u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
+static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00050C10u, 0x0012D3C0u, 0x0012D450u, 0x000783E0u, 0x000784C0u, 0x00078670u, 0x00078800u, 0x00078960u, 0x0007C600u, 0x0008A890u, 0x000A18D0u, 0x000772E0u, 0x00041460u, 0x000413F0u, 0x00041610u, 0x000413B0u, 0x001DAA30u, 0x001FB605u, 0x0007D2E0u, 0x0008AD50u, 0x0008A3B0u, 0x000A14B0u, 0x000A1490u, 0x00077170u, 0x00077020u, 0x000771A0u, 0x00077200u, 0x000A4B20u, 0x000A5070u, 0x000A5140u, 0x000A4BA0u, 0x000A4F20u, 0x00071EE0u, 0x00071C70u, 0x00071C30u, 0x001A9410u, 0x001A52F0u, 0x00080210u, 0x0007DC30u, 0x00079800u, 0x000A0050u, 0x001A5330u, 0x001A52C0u, 0x00237160u, 0x001A6690u, 0x001A6660u, 0x001AACe0u, 0x001A65D0u, 0x0024C672u, 0x001AACB0u, 0x001A60C0u, 0x001AB230u, 0x001AB6C0u, 0x001A51B0u, 0x000419C0u, 0x0006F680u, 0x0006FE80u, 0x0007CB40u, 0x0007CBD0u, 0x0007CC60u, 0x0007CCF0u, 0x0007CD80u, 0x000425E0u, 0x00043950u, 0x00043350u, 0x00044520u, 0x00017430u, 0x00018E60u, 0x00019760u, 0x0001FC60u, 0x00020C50u, 0x000277D0u, 0x00027F70u, 0x00028220u, 0x0002B520u, 0x0002BC00u, 0x00030550u, 0x00030750u, 0x00031E30u, 0x00031F00u, 0x00036CB0u, 0x000370D0u, 0x00037F50u, 0x00039170u, 0x00039D60u, 0x00039E90u, 0x00039FF0u, 0x0003A020u, 0x0003A130u, 0x0003A220u, 0x0003AA70u, 0x0003ACA0u, 0x0003AE90u, 0x0003AFA0u, 0x0003B1D0u, 0x0003B2B0u, 0x0003CF3Fu, 0x0003D980u, 0x00042050u, 0x000469C0u, 0x00046A60u, 0x00046D10u, 0x00047640u, 0x00047B30u, 0x00047BD0u, 0x00048794u, 0x0004A870u, 0x0004B650u, 0x0004DB64u, 0x0004DDC9u, 0x00050280u, 0x00050360u, 0x000505D0u, 0x00050890u, 0x00051720u, 0x000528B0u, 0x00053730u, 0x0005A0B0u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
 static unsigned long long s_watch_counts[sizeof(s_watch_vas) / sizeof(s_watch_vas[0])];
 
 void recomp_call_profile_hit(uint32_t va)
@@ -1009,7 +1025,7 @@ void recomp_call_profile_hit(uint32_t va)
  *   [esi-0x134] = edi; return */
 static void trace_put32(uint32_t va, uint32_t v)
 {
-    if (g_xbox_mem_offset && va < 0x80000000u)
+    if (g_xbox_mem_offset && va < 0x04000000u)
         *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + va) = v;
 }
 
@@ -1035,12 +1051,12 @@ static void fixed_1daa30(void)
                 "  [TRACE] 1DAA30 self=0x%08X arg1=0x%08X \"%.32s\" arg2=0x%08X "
                 "scr=0x%08X flagm18=0x%02X arg1vt=0x%08X arg1col=0x%08X\n",
                 self, arg1,
-                (arg1 && arg1 < 0x80000000u)
+                (arg1 && arg1 < 0x04000000u)
                     ? (const char *)((uintptr_t)g_xbox_mem_offset + arg1)
                     : "?",
                 arg2, scr, trace_guest32(self - 0x18u) & 0xFFu,
-                (arg1 && arg1 < 0x80000000u) ? trace_guest32(arg1) : 0,
-                (arg1 && arg1 < 0x80000000u && trace_guest32(arg1)) ? trace_guest32(trace_guest32(arg1) - 4) : 0);
+                (arg1 && arg1 < 0x04000000u) ? trace_guest32(arg1) : 0,
+                (arg1 && arg1 < 0x04000000u && trace_guest32(arg1)) ? trace_guest32(trace_guest32(arg1) - 4) : 0);
         fflush(stderr);
     }
     if (!scr) {
@@ -1757,6 +1773,7 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x00080210u: return (recomp_func_t)trace_80210;
         case 0x0007DC30u: return (recomp_func_t)trace_7dc30;
         case 0x00079800u: return (recomp_func_t)trace_79800;
+        case 0x000A0050u: return (recomp_func_t)trace_a0050;
         default: break;
         }
     }
