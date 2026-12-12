@@ -24,6 +24,8 @@
 #include <stddef.h>   /* ptrdiff_t */
 #include <stdlib.h>   /* getenv (loading trace below) */
 #include <string.h>   /* memset (watchpoint arm) */
+#define RECOMP_GENERATED_CODE  /* register-name aliases for the hand-lifted overrides below */
+#include "recomp_funcs.h"   /* gen-style macros + declarations for hand-lifted overrides below */
 
 /* ── ICALL trace ring buffer ───────────────────────────────── */
 
@@ -44,8 +46,6 @@
 extern volatile uint32_t g_icall_trace[16];
 extern volatile uint32_t g_icall_trace_idx;
 extern volatile uint64_t g_icall_count;
-
-typedef void (*recomp_func_t)(void);
 
 /* ── Register state (defined in xbox_memory_layout.c) ──────── */
 
@@ -172,6 +172,13 @@ extern void sub_00089B80(void);   /* creates mgr singleton 0x2E5EC8 */
 extern void sub_000411E0(void);   /* ring1 enter/init */
 extern void sub_000783C0(void);   /* frontend child tick loop */
 extern void sub_000785D0(void);
+extern void sub_000783E0(void);   /* child tick by index */
+extern void sub_00041460(void);   /* ring1+8 vt+0: sets flags14 bit1/bit2 */
+extern void sub_0007C600(void);   /* evmgr state-arm creator */
+extern void sub_001FB605(void);   /* screen lookup by name (cdecl, 5 args) */
+extern void sub_00182700(void);   /* assert helper (cdecl, 3 args) */
+extern recomp_func_t recomp_lookup(uint32_t xbox_va);
+recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
 
 static int trace_load_on(void)
 {
@@ -257,6 +264,19 @@ static void trace_dump_singleton(const char *where)
                 trace_guest32(trace_fe_obj + 0xF8),
                 trace_guest32(trace_fe_obj + 0xFC),
                 trace_guest32(trace_fe_obj + 0x120));
+        {
+            uint32_t c4 = trace_guest32(trace_fe_obj + 0x14 + 16);
+            uint32_t c4vt = c4 ? trace_guest32(c4) : 0;
+            fprintf(stderr,
+                    "  [TRACE] %s fe child4=0x%08X vt=0x%08X vt+10=0x%08X "
+                    "child0=0x%08X child1=0x%08X child2=0x%08X child3=0x%08X\n",
+                    where, c4, c4vt,
+                    c4vt ? trace_guest32(c4vt + 0x10) : 0,
+                    trace_guest32(trace_fe_obj + 0x14),
+                    trace_guest32(trace_fe_obj + 0x18),
+                    trace_guest32(trace_fe_obj + 0x1C),
+                    trace_guest32(trace_fe_obj + 0x20));
+        }
     }
     {
         static int ev_shown;
@@ -275,11 +295,16 @@ static void trace_dump_singleton(const char *where)
             uint32_t arr = trace_guest32(ev + 0x30);
             fprintf(stderr,
                     "  [TRACE] %s evmgr state10=%u n30=%u arr30=%08X "
-                    "f40=%08X f44=%08X "
+                    "f40=%08X f44=%08X f18=%08X f1C=%08X f3C=%08X f48=%08X "
+                    "gE70B0=%08X g4D00=%08X g4D5C=%08X "
                     "entries=%08X %08X %08X %08X %08X %08X %08X %08X\n",
                     where, trace_guest32(ev + 0x10),
                     trace_guest32(ev + 0x34), arr,
                     trace_guest32(ev + 0x40), trace_guest32(ev + 0x44),
+                    trace_guest32(ev + 0x18), trace_guest32(ev + 0x1C),
+                    trace_guest32(ev + 0x3C), trace_guest32(ev + 0x48),
+                    trace_guest32(0x2E70B0u), trace_guest32(0x2E4D00u),
+                    trace_guest32(0x2E4D5Cu),
                     arr ? trace_guest32(arr) : 0,
                     arr ? trace_guest32(arr + 4) : 0,
                     arr ? trace_guest32(arr + 8) : 0,
@@ -309,6 +334,18 @@ static void trace_dump_singleton(const char *where)
                 }
                 fprintf(stderr, "\n");
             }
+        }
+    }
+    {
+        static int g_shown;
+        uint32_t g3f0 = trace_guest32(0x2EA3F0u);
+        uint32_t g3d4 = trace_guest32(0x2EA3D4u);
+        if (!g_shown && (g3f0 || g3d4)) {
+            g_shown = 1;
+            fprintf(stderr,
+                    "  [TRACE] g2EA3F0=0x%08X vt=0x%08X g2EA3D4=0x%08X vt=0x%08X\n",
+                    g3f0, g3f0 ? trace_guest32(g3f0) : 0,
+                    g3d4, g3d4 ? trace_guest32(g3d4) : 0);
         }
     }
     {
@@ -345,6 +382,44 @@ static void trace_dump_singleton(const char *where)
                         trace_guest32(mgr + 0x64), trace_guest32(mgr + 0x68),
                         trace_guest32(mgr + 0x6C));
             }
+        {
+            uint32_t m54 = trace_guest32(mgr + 0x54u);
+            if (m54 && m54 < 0x80000000u)
+                fprintf(stderr,
+                        "  [TRACE] %s mgr54=0x%08X vt=0x%08X state4=%u f8=0x%08X fC=%u f10=0x%08X f14=0x%08X\n",
+                        where, m54, trace_guest32(m54), trace_guest32(m54 + 4),
+                        trace_guest32(m54 + 8), trace_guest32(m54 + 0xC),
+                        trace_guest32(m54 + 0x10), trace_guest32(m54 + 0x14));
+            {
+                uint32_t mv = trace_guest32(m54 + 0x30u);
+                if (mv && mv < 0x80000000u)
+                    fprintf(stderr,
+                            "  [TRACE] %s movie30=0x%08X vt=0x%08X vt30=0x%08X f20=%u f1C=%u f48=%u f54=%u f58=%u f68=%u f6C=%u f74=%u\n",
+                            where, mv, trace_guest32(mv),
+                            trace_guest32(trace_guest32(mv) + 0x30u),
+                            trace_guest32(mv + 0x20u), trace_guest32(mv + 0x1Cu), trace_guest32(mv + 0x48u),
+                            trace_guest32(mv + 0x54u), trace_guest32(mv + 0x58u),
+                            trace_guest32(mv + 0x68u), trace_guest32(mv + 0x6Cu),
+                            trace_guest32(mv + 0x74u));
+                {
+                    uint32_t bh = trace_guest32(mv + 0x24u);
+                    if (bh && bh < 0x80000000u)
+                        fprintf(stderr,
+                                "  [TRACE] %s binkh=0x%08X fC8=%u f10=%u pausedFC=%u f270=%u f27C=%u f2B4=%u f2F8=%u\n",
+                                where, bh, trace_guest32(mv + 8),
+                                trace_guest32(mv + 0xCu), trace_guest32(bh + 0xFCu),
+                                trace_guest32(bh + 0x270u), trace_guest32(bh + 0x27Cu),
+                                trace_guest32(bh + 0x2B4u), trace_guest32(bh + 0x2F8u));
+                }
+            }
+            uint32_t m64 = trace_guest32(mgr + 0x64u);
+            if (m64 && m64 < 0x80000000u)
+                fprintf(stderr,
+                        "  [TRACE] %s mgr64=0x%08X vt=0x%08X state4=%u f8=%u fC=%u f10=%u\n",
+                        where, m64, trace_guest32(m64), trace_guest32(m64 + 4),
+                        trace_guest32(m64 + 8), trace_guest32(m64 + 0xC),
+                        trace_guest32(m64 + 0x10));
+        }
         } else {
             fprintf(stderr, "  [TRACE] %s mgr5988=0x%08X (unset)\n",
                     where, mgr);
@@ -376,6 +451,51 @@ static void trace_dump_singleton(const char *where)
             for (s = 0; s < 10; s++)
                 fprintf(stderr, " %08X", trace_guest32(trace_guest32(ob) + (uint32_t)s * 4u));
             fprintf(stderr, "\n");
+        }
+    }
+    {
+        /* Async-load queue singleton (0x2E4FAC): ring buffer of 200 entries,
+         * stride 0x94, head +0x73A4, tail +0x73A8, started byte +0x73AC.
+         * Entry: +4 started, +0x80 loader obj, +0x8C completion cb obj,
+         * +0x90 completion arg. Dump first 16 entries. */
+        uint32_t q = trace_guest32(0x2E4FACu);
+        if (q && q < 0x80000000u) {
+            int i;
+            fprintf(stderr,
+                    "  [TRACE] %s asyncq=0x%08X head=%u tail=%u startb=%u byteAD=%u\n",
+                    where, q, trace_guest32(q + 0x73A4u),
+                    trace_guest32(q + 0x73A8u),
+                    trace_guest32(q + 0x73ACu) & 0xFFu,
+                    trace_guest32(q + 0x73ADu) & 0xFFu);
+            for (i = 0; i < 32; i++) {
+                uint32_t e = q + (uint32_t)i * 0x94u;
+                uint32_t cb = trace_guest32(e + 0x90u);
+                uint32_t ld = trace_guest32(e + 0x84u);
+                fprintf(stderr,
+                        "  [TRACE] %s asyncq[%d] name0=%u name=\"%.24s\" loader=0x%08X "
+                        "lvt4=0x%08X cb=0x%08X cbvt0=0x%08X cbarg=0x%08X\n",
+                        where, i, trace_guest32(e + 4) & 0xFFu,
+                        (const char *)((uintptr_t)g_xbox_mem_offset + e + 4), ld,
+                        ld && ld < 0x80000000u ? trace_guest32(trace_guest32(ld) + 4) : 0, cb,
+                        cb && cb < 0x80000000u ? trace_guest32(trace_guest32(cb)) : 0,
+                        trace_guest32(e + 0x94u));
+            }
+        }
+    }
+    {
+        uint32_t vm = trace_guest32(0x3550A4u);
+        if (vm && vm < 0x80000000u) {
+            uint32_t vvt = trace_guest32(vm);
+            fprintf(stderr,
+                    "  [TRACE] %s vidmgr=0x%08X vt=0x%08X vt2C=0x%08X vt28=0x%08X vt24=0x%08X\n",
+                    where, vm, vvt,
+                    vvt ? trace_guest32(vvt + 0x2Cu) : 0,
+                    vvt ? trace_guest32(vvt + 0x28u) : 0,
+                    vvt ? trace_guest32(vvt + 0x24u) : 0);
+            fprintf(stderr,
+                    "  [TRACE] %s vidlists EC=%08X D4=%08X 94=%08X\n",
+                    where, trace_guest32(0x3550ECu), trace_guest32(0x3550D4u),
+                    trace_guest32(0x355094u));
         }
     }
     if (!trace_tick_obj) {
@@ -701,7 +821,7 @@ static void trace_guest_stack(const char *where)
                         trace_guest32(g_ecx + 8),                   \
                         trace_guest32(g_ecx + 0xC),                 \
                         trace_guest32(g_esp + 4)); }                \
-        if (k <= 40 || (fb4c && k <= 100000) || semv) {             \
+        if (k <= 40 || (fb4c && k <= 200) || semv) {                \
             fprintf(stderr, "[TRACE] tid=%lu enter 0x%08X #%llu "    \
                     "ecx=0x%08X esp=0x%08X arg1=0x%08X\n", tid, (VA), k, \
                     g_ecx, g_esp, trace_guest32(g_esp + 4));        \
@@ -712,6 +832,10 @@ static void trace_guest_stack(const char *where)
                 trace_guest_stack("a0d50-caller");                  \
             if ((VA) == 0x000A08D0u && k <= 2)                      \
                 trace_guest_stack("a08d0-caller");                  \
+            if ((VA) == 0x00041460u && k <= 5)                      \
+                trace_guest_stack("41460-caller");                  \
+            if ((VA) == 0x0007C600u && k <= 5)                      \
+                trace_guest_stack("7c600-caller");                  \
             fflush(stderr);                                         \
         }                                                           \
         ORIG();                                                     \
@@ -735,7 +859,7 @@ static void trace_guest_stack(const char *where)
                     trace_guest32(this_ecx + 0xC));                   \
             fflush(stderr);                                         \
         }                                                           \
-        if (k <= 40 || (fb4c && k <= 100000) || semv) {             \
+        if (k <= 40 || (fb4c && k <= 200) || semv) {                \
             fprintf(stderr, "[TRACE] tid=%lu leave 0x%08X #%llu "    \
                     "eax=0x%08X\n", tid, (VA), k, g_eax);           \
             fflush(stderr);                                         \
@@ -801,13 +925,16 @@ TRACE_WRAP(trace_89b80,  0x00089B80u, sub_00089B80)
 TRACE_WRAP(trace_411e0,  0x000411E0u, sub_000411E0)
 TRACE_WRAP(trace_783c0,  0x000783C0u, sub_000783C0)
 TRACE_WRAP(trace_785d0,  0x000785D0u, sub_000785D0)
+TRACE_WRAP(trace_783e0,  0x000783E0u, sub_000783E0)
+TRACE_WRAP(trace_41460,  0x00041460u, sub_00041460)
+TRACE_WRAP(trace_7c600,  0x0007C600u, sub_0007C600)
 
 /* Direct-call counts. Only reached when built with RECOMP_CALL_PROFILE;
  * harmless otherwise (nothing calls it). Watched VAs are the loading
  * loop (sub_0004FCF0), its done-flag setter (sub_0004FDC0), the tick
  * (sub_00044E80), the per-frame timer reads in the loop (sub_001833E0),
  * and the queue processor (sub_001F3CE0). */
-static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
+static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00050C10u, 0x0012D3C0u, 0x0012D450u, 0x000783E0u, 0x000784C0u, 0x00078670u, 0x00078800u, 0x00078960u, 0x0007C600u, 0x0008A890u, 0x000A18D0u, 0x000772E0u, 0x00041460u, 0x000413F0u, 0x00041610u, 0x000413B0u, 0x001DAA30u, 0x001FB605u, 0x0007D2E0u, 0x0008AD50u, 0x0008A3B0u, 0x000A14B0u, 0x000A1490u, 0x00077170u, 0x00077020u, 0x000771A0u, 0x00077200u, 0x000A4B20u, 0x000A5070u, 0x000A5140u, 0x000A4BA0u, 0x000A4F20u, 0x00071EE0u, 0x00071C70u, 0x00071C30u, 0x001A9410u, 0x001A52F0u, 0x001A5330u, 0x001A52C0u, 0x00237160u, 0x001A6690u, 0x001A6660u, 0x001AACe0u, 0x001A65D0u, 0x0024C672u, 0x001AACB0u, 0x001A60C0u, 0x001AB230u, 0x001AB6C0u, 0x001A51B0u, 0x00017430u, 0x00018E60u, 0x00019760u, 0x0001FC60u, 0x00020C50u, 0x000277D0u, 0x00027F70u, 0x00028220u, 0x0002B520u, 0x0002BC00u, 0x00030550u, 0x00030750u, 0x00031E30u, 0x00031F00u, 0x00036CB0u, 0x000370D0u, 0x00037F50u, 0x00039170u, 0x00039D60u, 0x00039E90u, 0x00039FF0u, 0x0003A020u, 0x0003A130u, 0x0003A220u, 0x0003AA70u, 0x0003ACA0u, 0x0003AE90u, 0x0003AFA0u, 0x0003B1D0u, 0x0003B2B0u, 0x0003CF3Fu, 0x0003D980u, 0x00042050u, 0x000469C0u, 0x00046A60u, 0x00046D10u, 0x00047640u, 0x00047B30u, 0x00047BD0u, 0x00048794u, 0x0004A870u, 0x0004B650u, 0x0004DB64u, 0x0004DDC9u, 0x00050280u, 0x00050360u, 0x000505D0u, 0x00050890u, 0x00051720u, 0x000528B0u, 0x00053730u, 0x0005A0B0u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
 static unsigned long long s_watch_counts[sizeof(s_watch_vas) / sizeof(s_watch_vas[0])];
 
 void recomp_call_profile_hit(uint32_t va)
@@ -842,8 +969,706 @@ void recomp_call_profile_hit(uint32_t va)
     }
 }
 
+/* ── Hand-written replacement for sub_001DA9B0 (via thunk 0x001DAA30) ──
+ *
+ * The lifter emitted the sibling adjustor thunks 0x001DAA20/0x001DAA40 but
+ * not this one, and not the body at 0x001DA9B0 it jumps to, so every
+ * indirect call to screen-manager vt+0x10 ("set current screen") failed to
+ * resolve and was silently skipped -- the frontend never activated its
+ * first screen. Translation of the original bytes at 0x1DA9B0 (thiscall,
+ * ret 8; ecx adjusted by the thunk first):
+ *   esi = ecx
+ *   eax = sub_001FB605(arg1, 0, 0x2DFFD0, 0x2DFFF0, 0)
+ *   if (!eax) return
+ *   edi = arg2; [esi-0x13C] = eax
+ *   if (!edi) return
+ *   if (!byte [esi-0x18]) { call [edi]vt+0 with ecx=edi; return }
+ *   if (sub_00182700(0x28E5C8, 0x28E600, 0x10D) & 0xFF) int3
+ *   [esi-0x134] = edi; return */
+static void trace_put32(uint32_t va, uint32_t v)
+{
+    if (g_xbox_mem_offset && va < 0x80000000u)
+        *(volatile uint32_t *)((uintptr_t)g_xbox_mem_offset + va) = v;
+}
+
+static void fixed_1daa30(void)
+{
+    uint32_t self = g_ecx - trace_guest32(g_ecx - 4);
+    uint32_t arg1 = trace_guest32(g_esp + 4);
+    uint32_t arg2 = trace_guest32(g_esp + 8);
+    uint32_t scr;
+
+    g_esp -= 4; trace_put32(g_esp, 0);                      /* arg5 */
+    g_esp -= 4; trace_put32(g_esp, 0x002DFFF0u);            /* arg4 */
+    g_esp -= 4; trace_put32(g_esp, 0x002DFFD0u);            /* arg3 */
+    g_esp -= 4; trace_put32(g_esp, 0);                      /* arg2 */
+    g_esp -= 4; trace_put32(g_esp, arg1);                   /* arg1 */
+    g_esp -= 4; trace_put32(g_esp, 0x001DA9C6u);            /* dummy ret */
+    g_ecx = self;
+    sub_001FB605();
+    scr = g_eax;
+    g_esp += 20;                                            /* cdecl cleanup */
+    if (trace_load_on()) {
+        fprintf(stderr,
+                "  [TRACE] 1DAA30 self=0x%08X arg1=0x%08X \"%.32s\" arg2=0x%08X "
+                "scr=0x%08X flagm18=0x%02X arg1vt=0x%08X arg1col=0x%08X\n",
+                self, arg1,
+                (arg1 && arg1 < 0x80000000u)
+                    ? (const char *)((uintptr_t)g_xbox_mem_offset + arg1)
+                    : "?",
+                arg2, scr, trace_guest32(self - 0x18u) & 0xFFu,
+                (arg1 && arg1 < 0x80000000u) ? trace_guest32(arg1) : 0,
+                (arg1 && arg1 < 0x80000000u && trace_guest32(arg1)) ? trace_guest32(trace_guest32(arg1) - 4) : 0);
+        fflush(stderr);
+    }
+    if (!scr) {
+        g_esp += 12;                                        /* ret 8 */
+        return;
+    }
+    trace_put32(self - 0x13Cu, scr);
+    if (!arg2) {
+        g_esp += 12;
+        return;
+    }
+    if ((trace_guest32(self - 0x18u) & 0xFFu) == 0) {
+        uint32_t vt0 = trace_guest32(trace_guest32(arg2));
+        recomp_func_t fn = recomp_lookup(vt0);
+        if (!fn)
+            fn = recomp_lookup_manual(vt0);
+        g_esp -= 4; trace_put32(g_esp, 0x001DA9ECu);        /* dummy ret */
+        g_ecx = arg2;
+        if (fn)
+            fn();
+        else
+            g_esp += 4;
+        g_esp += 12;
+        return;
+    }
+    g_esp -= 4; trace_put32(g_esp, 0x10Du);                 /* arg3 */
+    g_esp -= 4; trace_put32(g_esp, 0x0028E600u);            /* arg2 */
+    g_esp -= 4; trace_put32(g_esp, 0x0028E5C8u);            /* arg1 */
+    g_esp -= 4; trace_put32(g_esp, 0x001DAA02u);            /* dummy ret */
+    sub_00182700();
+    g_esp += 12;                                            /* cdecl cleanup */
+    if ((g_eax & 0xFFu) != 0) {
+        fprintf(stderr,
+                "[MANUAL] int3 breakpoint at 0x001DAA0E (screenmgr set-screen "
+                "assert, sub_00182700 returned %u)\n",
+                g_eax & 0xFFu);
+        fflush(stderr);
+        abort();
+    }
+    trace_put32(self - 0x134u, arg2);
+    g_esp += 12;
+}
+
+
+/* ── Hand-lifted replacement for sub_001A60C0 ──
+ *
+ * The lifter never emitted this function: tools/disasm functions.json has
+ * no entry between sub_001A6090 (end 0x1A60B4) and sub_001A63E0, so calls
+ * to 0x1A60C0 (RadMovie/Bink buffer refill, reached via the movie player
+ * during the logo movies) failed ICALL resolution and were skipped,
+ * stalling the movie queue. Body below was produced by tools.recomp -f
+ * 1A60C0 with a corrected boundary entry (0x1A60C0-0x1A636F) added to a
+ * copy of functions.json; verbatim except for the name. */
+static void fixed_1a60c0_body(void)
+{
+    uint32_t ebp = 0;
+    ebp = g_ebp;  /* frameless: caller's frame */
+    int _flags = 0; /* fallback flag var */
+    uint32_t _fa = 0, _fb = 0;
+    int32_t _fas = 0, _fbs = 0;
+    (void)_fa; (void)_fb; (void)_fas; (void)_fbs;
+    int _cf = 0; /* carry flag */
+    ebp = g_seh_ebp; /* fpo_leaf: inherit caller's frame */
+
+loc_001A60C0: ;
+    PUSH32(esp, ecx);
+    PUSH32(esp, ebx);
+    ebx = MEM32(esp + 0xC);
+    eax = MEM32(ebx + 0x1C);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_EQ(_fa, _fb)) goto loc_001A60D4; /* je: equal / zero */
+
+loc_001A60CD: ;
+    _cf = 0; /* xor clears CF */
+    eax = 0; /* xor self */
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* xor result */
+    POP32(esp, ebx);
+    POP32(esp, ecx);
+    g_eflags = (g_eflags & ~0x8C5u) | ((0) ? 0x1u : 0u) | ((RECOMP_PARITY8(_fa)) ? 0x4u : 0u) | (((_fa == 0)) ? 0x40u : 0u) | (((_fas < 0)) ? 0x80u : 0u) | (((0 != 0)) ? 0x800u : 0u); /* flags across call boundary */
+    g_ebp = ebp; g_seh_ebp = ebp; esp += 24; return; /* ret 20 */
+
+loc_001A60D4: ;
+    PUSH32(esp, ebp);
+    PUSH32(esp, esi);
+    PUSH32(esp, edi);
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A60DCu); RECOMP_ABI_CALL(0x00237D70u, sub_00237D70); /* call 0x00237D70 */
+
+loc_001A60DC: ;
+    edi = MEM32(esp + 0x20);
+    _fa = (uint32_t)(edi) & 0xFFFFFFFFu; _fb = (uint32_t)(0xFFFFFFFFu) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp edi, 0xFFFFFFFFu (32-bit) */
+    _cf = (int)(_fa < _fb);
+    MEM32(esp + 0x10) = eax;
+    MEM32(esp + 0x18) = 0;
+    if (CMP_EQ(_fa, _fb)) goto loc_001A617F; /* je: equal / zero */
+
+loc_001A60F5: ;
+    _fa = (uint32_t)(MEM32(ebx + 0x58)) & 0xFFFFFFFFu; _fb = (uint32_t)(edi) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp MEM32(ebx + 0x58), edi (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_EQ(_fa, _fb)) goto loc_001A617F; /* je: equal / zero */
+
+loc_001A60FE: ;
+    PUSH32(esp, 0x1AA);
+    PUSH32(esp, 0x28BD40);
+    PUSH32(esp, 0x27644C);
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A6112u); RECOMP_ABI_CALL(0x00182700u, sub_00182700); /* call 0x00182700 */
+
+loc_001A6112: ;
+    _fb = (uint32_t)(0xC) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(esp) + (uint64_t)(0xC)) >> 32) & 1);
+    esp = esp + 0xC;
+    _fa = (uint32_t)(esp) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fa = (uint32_t)(LO8(eax)) & 0xFFu; _fb = (uint32_t)(0) & 0xFFu;
+    _fas = (int32_t)(int8_t)(_fa); _fbs = (int32_t)(int8_t)(_fb); /* cmp LO8(eax), 0 (8-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_EQ(_fa, _fb)) goto loc_001A611A; /* je: equal / zero */
+
+loc_001A6119: ;
+    /* int3: debug-trap slide byte, stepped over */
+
+loc_001A611A: ;
+    eax = MEM32(ebx + 0x58);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(edi) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, edi (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_AE(_fa, _fb)) goto loc_001A6140; /* jae: above or equal (unsigned >=) */
+
+loc_001A6121: ;
+    _fa = (uint32_t)(MEM32(ebx + 0x54)) & 0xFFFFFFFFu; _fb = (uint32_t)(edi) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp MEM32(ebx + 0x54), edi (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_B(_fa, _fb)) goto loc_001A6140; /* jb: below (unsigned <) */
+
+loc_001A6126: ;
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(MEM32(ebx + 0x74)) + (uint64_t)(eax)) >> 32) & 1);
+    MEM32(ebx + 0x74) = MEM32(ebx + 0x74) + eax;
+    _fa = (uint32_t)(MEM32(ebx + 0x74)) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    ecx = MEM32(ebx + 0x48);
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(ecx) < (uint32_t)(eax));
+    ecx = ecx - eax;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    MEM32(ebx + 0x48) = ecx;
+    eax = MEM32(ebx + 0x6C);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(MEM32(ebx + 0x68)) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, MEM32(ebx + 0x68) (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_BE(_fa, _fb)) goto loc_001A617F; /* jbe: below or equal (unsigned <=) */
+
+loc_001A6139: ;
+    edx = MEM32(ebx + 0x3C);
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(edx));
+    eax = eax - edx;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    goto loc_001A617C;
+
+loc_001A6140: ;
+    esi = ebx;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A6147u); RECOMP_ABI_CALL(0x001A6090u, sub_001A6090); /* call 0x001A6090 */
+
+loc_001A6147: ;
+    PUSH32(esp, 0x1BC);
+    PUSH32(esp, 0x28BD40);
+    PUSH32(esp, 0x27644C);
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A615Bu); RECOMP_ABI_CALL(0x00182700u, sub_00182700); /* call 0x00182700 */
+
+loc_001A615B: ;
+    _fb = (uint32_t)(0xC) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(esp) + (uint64_t)(0xC)) >> 32) & 1);
+    esp = esp + 0xC;
+    _fa = (uint32_t)(esp) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fa = (uint32_t)(LO8(eax)) & 0xFFu; _fb = (uint32_t)(0) & 0xFFu;
+    _fas = (int32_t)(int8_t)(_fa); _fbs = (int32_t)(int8_t)(_fb); /* cmp LO8(eax), 0 (8-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_EQ(_fa, _fb)) goto loc_001A6163; /* je: equal / zero */
+
+loc_001A6162: ;
+    /* int3: debug-trap slide byte, stepped over */
+
+loc_001A6163: ;
+    MEM32(ebx + 0x54) = edi;
+    MEM32(ebx + 0x58) = edi;
+    eax = MEM32(ebx + 0x3C);
+    MEM32(ebx + 0x74) = eax;
+    MEM32(ebx + 0x48) = 0;
+    eax = MEM32(ebx + 0x64);
+    MEM32(ebx + 0x70) = eax;
+
+loc_001A617C: ;
+    MEM32(ebx + 0x6C) = eax;
+
+loc_001A617F: ;
+    eax = MEM32(ebx + 0x64);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_NE(_fa, _fb)) goto loc_001A61F8; /* jne: not equal / not zero */
+
+loc_001A6186: ;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A618Bu); RECOMP_ABI_CALL(0x00237D70u, sub_00237D70); /* call 0x00237D70 */
+
+loc_001A618B: ;
+    ecx = MEM32(ebx + 0x4C);
+    edx = MEM32(ecx);
+    edi = eax;
+    eax = MEM32(ebx + 0x54);
+    { uint32_t _icall_esp = g_esp;
+    PUSH32(esp, eax);
+    g_ebp = ebp; g_seh_ebp = ebp; { uint32_t _icall_target = MEM32(edx + 0x28); PUSH32(esp, 0x001A6199u); RECOMP_ICALL_SAFE_AT(_icall_target, _icall_esp, 0x001A6196u); } /* indirect call */
+    }
+
+loc_001A6199: ;
+    esi = MEM32(esp + 0x28);
+    ecx = MEM32(ebx + 0x4C);
+    eax = MEM32(esp + 0x24);
+    edx = MEM32(ecx);
+    { uint32_t _icall_esp = g_esp;
+    PUSH32(esp, 1);
+    PUSH32(esp, esi);
+    PUSH32(esp, eax);
+    g_ebp = ebp; g_seh_ebp = ebp; { uint32_t _icall_target = MEM32(edx + 0x20); PUSH32(esp, 0x001A61ADu); RECOMP_ICALL_SAFE_AT(_icall_target, _icall_esp, 0x001A61AAu); } /* indirect call */
+    }
+
+loc_001A61AD: ;
+    ecx = MEM32(ebx + 0x4C);
+    edx = MEM32(ecx);
+    eax = esp + 0x20;
+    { uint32_t _icall_esp = g_esp;
+    PUSH32(esp, eax);
+    g_ebp = ebp; g_seh_ebp = ebp; { uint32_t _icall_target = MEM32(edx + 0x2C); PUSH32(esp, 0x001A61BAu); RECOMP_ICALL_SAFE_AT(_icall_target, _icall_esp, 0x001A61B7u); } /* indirect call */
+    }
+
+loc_001A61BA: ;
+    ecx = MEM32(esp + 0x20);
+    ebp = MEM32(ebx + 0x54);
+    eax = ecx;
+    _fb = (uint32_t)(ebp) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(ebp));
+    eax = eax - ebp;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(esi) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, esi (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_AE(_fa, _fb)) goto loc_001A61D0; /* jae: above or equal (unsigned >=) */
+
+loc_001A61C9: ;
+    MEM32(ebx + 0x1C) = 1;
+
+loc_001A61D0: ;
+    MEM32(ebx + 0x54) = ecx;
+    MEM32(ebx + 0x58) = ecx;
+    ecx = MEM32(ebx + 0x24);
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(ecx) + (uint64_t)(eax)) >> 32) & 1);
+    ecx = ecx + eax;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(ebx + 0x24) = ecx;
+    MEM32(esp + 0x18) = eax;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A61E7u); RECOMP_ABI_CALL(0x00237D70u, sub_00237D70); /* call 0x00237D70 */
+
+loc_001A61E7: ;
+    ecx = MEM32(ebx + 0x2C);
+    edx = eax;
+    _fb = (uint32_t)(edi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edx) < (uint32_t)(edi));
+    edx = edx - edi;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(ecx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(edx) + (uint64_t)(ecx)) >> 32) & 1);
+    edx = edx + ecx;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(ebx + 0x2C) = edx;
+    goto loc_001A632D;
+
+loc_001A61F8: ;
+    edi = MEM32(esp + 0x28);
+    _fa = (uint32_t)(edi) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp edi, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_BE(_fa, _fb)) goto loc_001A6328; /* jbe: below or equal (unsigned <=) */
+
+loc_001A6204: ;
+    ebp = MEM32(esp + 0x24);
+    goto loc_001A6210;
+
+loc_001A6210: ;
+    eax = MEM32(ebx + 0x1C);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_NE(_fa, _fb)) goto loc_001A6328; /* jne: not equal / not zero */
+
+loc_001A621B: ;
+    eax = MEM32(ebx + 0x20);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_EQ(_fa, _fb)) goto loc_001A6227; /* je: equal / zero */
+
+loc_001A6222: ;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A6227u); RECOMP_ABI_CALL(0x00183680u, sub_00183680); /* call 0x00183680 */
+
+loc_001A6227: ;
+    esi = ebx;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A622Eu); RECOMP_ABI_CALL(0x001A5F50u, sub_001A5F50); /* call 0x001A5F50 */
+
+loc_001A622E: ;
+    eax = MEM32(ebx + 0x48);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_EQ(_fa, _fb)) goto loc_001A6320; /* je: equal / zero */
+
+loc_001A6239: ;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(edi) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, edi (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_BE(_fa, _fb)) goto loc_001A623F; /* jbe: below or equal (unsigned <=) */
+
+loc_001A623D: ;
+    eax = edi;
+
+loc_001A623F: ;
+    esi = MEM32(ebx + 0x84);
+    edx = MEM32(ebx + 0x58);
+    _fb = (uint32_t)(esi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(esi));
+    eax = eax - esi;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edi) < (uint32_t)(eax));
+    edi = edi - eax;
+    _fa = (uint32_t)(edi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    MEM32(esp + 0x28) = edi;
+    edi = MEM32(esp + 0x18);
+    ecx = esi + eax;
+    _fb = (uint32_t)(ecx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(edx) + (uint64_t)(ecx)) >> 32) & 1);
+    edx = edx + ecx;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(edi) + (uint64_t)(eax)) >> 32) & 1);
+    edi = edi + eax;
+    _fa = (uint32_t)(edi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(ebx + 0x58) = edx;
+    edx = MEM32(ebx + 0x68);
+    MEM32(esp + 0x18) = edi;
+    edi = MEM32(ebx + 0x6C);
+    _fb = (uint32_t)(esi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edx) < (uint32_t)(esi));
+    edx = edx - esi;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(edi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edx) < (uint32_t)(edi));
+    edx = edx - edi;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fb = (uint32_t)(eax) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp edx, eax (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_A(_fa, _fb)) goto loc_001A62C0; /* ja: above (unsigned >) */
+
+loc_001A6270: ;
+    _fb = (uint32_t)(edi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(esi) + (uint64_t)(edi)) >> 32) & 1);
+    esi = esi + edi;
+    _fa = (uint32_t)(esi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    ecx = edx;
+    edi = ebp;
+    ebp = ecx;
+    if (((2) & 31u)) _cf = (int)(((uint32_t)(ecx) >> (((((2) & 31u)) - 1) & 31u)) & 1u);
+    ecx = (uint32_t)(ecx) >> ((2) & 31u);
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* shift result */
+    { uint64_t _n = (uint64_t)ecx * 4u;
+    if (!g_df && esi < 0xFD000000u && edi < 0xFD000000u && (uint64_t)esi + _n <= 0xFD000000u && (uint64_t)edi + _n <= 0xFD000000u) {
+      uint8_t *_d = (uint8_t*)XBOX_PTR(edi), *_s = (uint8_t*)XBOX_PTR(esi);
+      if ((uint64_t)edi + _n <= esi || (uint64_t)esi + _n <= edi) memcpy(_d, _s, (size_t)_n);
+      else { uint32_t _i; for (_i = 0; _i < ecx; _i++) MEM32(edi + _i*4u) = MEM32(esi + _i*4u); }
+      esi += ecx * 4u; edi += ecx * 4u; }
+    else { uint32_t _i; int32_t _st = RECOMP_DF_STEP(4);
+      for (_i = 0; _i < ecx; _i++) MEM32(edi + _i*_st) = MEM32(esi + _i*_st);
+      esi += ecx * _st; edi += ecx * _st; }
+    ecx = 0; } /* rep movsd */
+    ecx = ebp;
+    ebp = MEM32(esp + 0x24);
+    _cf = 0; /* logical op clears CF */
+    ecx = ecx & 3;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* and result */
+    { uint64_t _n = (uint64_t)ecx * 1u;
+    if (!g_df && esi < 0xFD000000u && edi < 0xFD000000u && (uint64_t)esi + _n <= 0xFD000000u && (uint64_t)edi + _n <= 0xFD000000u) {
+      uint8_t *_d = (uint8_t*)XBOX_PTR(edi), *_s = (uint8_t*)XBOX_PTR(esi);
+      if ((uint64_t)edi + _n <= esi || (uint64_t)esi + _n <= edi) memcpy(_d, _s, (size_t)_n);
+      else { uint32_t _i; for (_i = 0; _i < ecx; _i++) MEM8(edi + _i*1u) = MEM8(esi + _i*1u); }
+      esi += ecx * 1u; edi += ecx * 1u; }
+    else { uint32_t _i; int32_t _st = RECOMP_DF_STEP(1);
+      for (_i = 0; _i < ecx; _i++) MEM8(edi + _i*_st) = MEM8(esi + _i*_st);
+      esi += ecx * _st; edi += ecx * _st; }
+    ecx = 0; } /* rep movsb */
+    ecx = MEM32(ebx + 0x64);
+    esi = MEM32(ebx + 0x84);
+    MEM32(ebx + 0x6C) = ecx;
+    ecx = MEM32(ebx + 0x48);
+    _fb = (uint32_t)(esi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(ecx) < (uint32_t)(esi));
+    ecx = ecx - esi;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(ecx) < (uint32_t)(edx));
+    ecx = ecx - edx;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    MEM32(ebx + 0x48) = ecx;
+    ecx = MEM32(ebx + 0x84);
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(ebp) + (uint64_t)(edx)) >> 32) & 1);
+    ebp = ebp + edx;
+    _fa = (uint32_t)(ebp) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(edx));
+    eax = eax - edx;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(ecx) + (uint64_t)(edx)) >> 32) & 1);
+    ecx = ecx + edx;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    edx = MEM32(ebx + 0x74);
+    _fb = (uint32_t)(ecx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(edx) + (uint64_t)(ecx)) >> 32) & 1);
+    edx = edx + ecx;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(esp + 0x24) = ebp;
+    MEM32(ebx + 0x74) = edx;
+    MEM32(ebx + 0x84) = 0;
+
+loc_001A62C0: ;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_BE(_fa, _fb)) goto loc_001A631C; /* jbe: below or equal (unsigned <=) */
+
+loc_001A62C4: ;
+    edi = MEM32(ebx + 0x84);
+    esi = MEM32(ebx + 0x6C);
+    ecx = eax;
+    edx = ecx;
+    if (((2) & 31u)) _cf = (int)(((uint32_t)(ecx) >> (((((2) & 31u)) - 1) & 31u)) & 1u);
+    ecx = (uint32_t)(ecx) >> ((2) & 31u);
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* shift result */
+    _fb = (uint32_t)(edi) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(esi) + (uint64_t)(edi)) >> 32) & 1);
+    esi = esi + edi;
+    _fa = (uint32_t)(esi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    edi = ebp;
+    { uint64_t _n = (uint64_t)ecx * 4u;
+    if (!g_df && esi < 0xFD000000u && edi < 0xFD000000u && (uint64_t)esi + _n <= 0xFD000000u && (uint64_t)edi + _n <= 0xFD000000u) {
+      uint8_t *_d = (uint8_t*)XBOX_PTR(edi), *_s = (uint8_t*)XBOX_PTR(esi);
+      if ((uint64_t)edi + _n <= esi || (uint64_t)esi + _n <= edi) memcpy(_d, _s, (size_t)_n);
+      else { uint32_t _i; for (_i = 0; _i < ecx; _i++) MEM32(edi + _i*4u) = MEM32(esi + _i*4u); }
+      esi += ecx * 4u; edi += ecx * 4u; }
+    else { uint32_t _i; int32_t _st = RECOMP_DF_STEP(4);
+      for (_i = 0; _i < ecx; _i++) MEM32(edi + _i*_st) = MEM32(esi + _i*_st);
+      esi += ecx * _st; edi += ecx * _st; }
+    ecx = 0; } /* rep movsd */
+    ecx = edx;
+    _cf = 0; /* logical op clears CF */
+    ecx = ecx & 3;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* and result */
+    { uint64_t _n = (uint64_t)ecx * 1u;
+    if (!g_df && esi < 0xFD000000u && edi < 0xFD000000u && (uint64_t)esi + _n <= 0xFD000000u && (uint64_t)edi + _n <= 0xFD000000u) {
+      uint8_t *_d = (uint8_t*)XBOX_PTR(edi), *_s = (uint8_t*)XBOX_PTR(esi);
+      if ((uint64_t)edi + _n <= esi || (uint64_t)esi + _n <= edi) memcpy(_d, _s, (size_t)_n);
+      else { uint32_t _i; for (_i = 0; _i < ecx; _i++) MEM8(edi + _i*1u) = MEM8(esi + _i*1u); }
+      esi += ecx * 1u; edi += ecx * 1u; }
+    else { uint32_t _i; int32_t _st = RECOMP_DF_STEP(1);
+      for (_i = 0; _i < ecx; _i++) MEM8(edi + _i*_st) = MEM8(esi + _i*_st);
+      esi += ecx * _st; edi += ecx * _st; }
+    ecx = 0; } /* rep movsb */
+    ecx = MEM32(ebx + 0x84);
+    esi = MEM32(ebx + 0x6C);
+    edx = ecx + eax;
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(esi) + (uint64_t)(edx)) >> 32) & 1);
+    esi = esi + edx;
+    _fa = (uint32_t)(esi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(ebx + 0x6C) = esi;
+    edx = MEM32(ebx + 0x48);
+    _fb = (uint32_t)(ecx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edx) < (uint32_t)(ecx));
+    edx = edx - ecx;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(edx) < (uint32_t)(eax));
+    edx = edx - eax;
+    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    MEM32(ebx + 0x48) = edx;
+    ecx = MEM32(ebx + 0x84);
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(ebp) + (uint64_t)(eax)) >> 32) & 1);
+    ebp = ebp + eax;
+    _fa = (uint32_t)(ebp) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fb = (uint32_t)(eax) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(ecx) + (uint64_t)(eax)) >> 32) & 1);
+    ecx = ecx + eax;
+    _fa = (uint32_t)(ecx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    eax = MEM32(ebx + 0x74);
+    _fb = (uint32_t)(ecx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(eax) + (uint64_t)(ecx)) >> 32) & 1);
+    eax = eax + ecx;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(esp + 0x24) = ebp;
+    MEM32(ebx + 0x74) = eax;
+    MEM32(ebx + 0x84) = 0;
+
+loc_001A631C: ;
+    edi = MEM32(esp + 0x28);
+
+loc_001A6320: ;
+    _fa = (uint32_t)(edi) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp edi, 0 (32-bit) */
+    _cf = 0; /* nothing borrows from zero */
+    if (CMP_A(_fa, _fb)) goto loc_001A6210; /* ja: above (unsigned >) */
+
+loc_001A6328: ;
+    g_ebp = ebp; /* frame stays current across calls */
+    g_seh_ebp = ebp;
+    PUSH32(esp, 0x001A632Du); RECOMP_ABI_CALL(0x00237D70u, sub_00237D70); /* call 0x00237D70 */
+
+loc_001A632D: ;
+    _fb = (uint32_t)(MEM32(esp + 0x10)) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(MEM32(esp + 0x10)));
+    eax = eax - MEM32(esp + 0x10);
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    edx = MEM32(ebx + 0x30);
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(eax) + (uint64_t)(edx)) >> 32) & 1);
+    eax = eax + edx;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    MEM32(ebx + 0x30) = eax;
+    eax = MEM32(ebx + 0x50);
+    edx = MEM32(ebx + 0x58);
+    ecx = MEM32(ebx + 0x3C);
+    POP32(esp, edi);
+    _fb = (uint32_t)(edx) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* sub source, before the write */
+    _cf = (int)((uint32_t)(eax) < (uint32_t)(edx));
+    eax = eax - edx;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* sub result */
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(ecx) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, ecx (32-bit) */
+    _cf = (int)(_fa < _fb);
+    POP32(esp, esi);
+    POP32(esp, ebp);
+    if (CMP_B(_fa, _fb)) goto loc_001A634E; /* jb: below (unsigned <) */
+
+loc_001A634B: ;
+    eax = MEM32(ebx + 0x3C);
+
+loc_001A634E: ;
+    MEM32(ebx + 0x44) = eax;
+    eax = MEM32(ebx + 0x48);
+    ecx = MEM32(ebx + 0x44);
+    _fb = (uint32_t)(0x4000) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    _cf = (int)((((uint64_t)(eax) + (uint64_t)(0x4000)) >> 32) & 1);
+    eax = eax + 0x4000;
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    _fa = (uint32_t)(eax) & 0xFFFFFFFFu; _fb = (uint32_t)(ecx) & 0xFFFFFFFFu;
+    _fas = (int32_t)(int32_t)(_fa); _fbs = (int32_t)(int32_t)(_fb); /* cmp eax, ecx (32-bit) */
+    _cf = (int)(_fa < _fb);
+    if (CMP_BE(_fa, _fb)) goto loc_001A6366; /* jbe: below or equal (unsigned <=) */
+
+loc_001A6360: ;
+    ecx = MEM32(ebx + 0x48);
+    MEM32(ebx + 0x44) = ecx;
+
+loc_001A6366: ;
+    eax = MEM32(esp + 0xC);
+    POP32(esp, ebx);
+    POP32(esp, ecx);
+    g_eflags = (g_eflags & ~0x8C5u) | ((CMP_B(_fa, _fb)) ? 0x1u : 0u) | ((RECOMP_PARITY8((_fa) - (_fb))) ? 0x4u : 0u) | ((CMP_EQ(_fa, _fb)) ? 0x40u : 0u) | (((((uint32_t)((uint32_t)(_fas) - (uint32_t)(_fbs)) >> 31) != 0)) ? 0x80u : 0u) | ((((((uint32_t)(((uint32_t)(_fa) ^ (uint32_t)(_fb)) & ((uint32_t)(_fa) ^ (uint32_t)((_fa) - (_fb))))) >> 31) != 0)) ? 0x800u : 0u); /* flags across call boundary */
+    g_ebp = ebp; g_seh_ebp = ebp; esp += 24; return; /* ret 20 */
+
+}
+
+
+static void fixed_1a60c0(void)
+{
+    static int shown;
+    if (trace_load_on() && shown < 8) {
+        uint32_t buf = trace_guest32(g_esp + 4);
+        shown++;
+        fprintf(stderr,
+                "  [TRACE] 1A60C0 entry ecx=0x%08X edx=0x%08X ebx=0x%08X esi=0x%08X "
+                "arg1=0x%08X arg2=0x%08X arg3=0x%08X arg4=0x%08X arg5=0x%08X "
+                "buf1C=0x%08X buf48=0x%08X buf54=0x%08X buf58=0x%08X\n",
+                g_ecx, g_edx, g_ebx, g_esi,
+                trace_guest32(g_esp + 4), trace_guest32(g_esp + 8),
+                trace_guest32(g_esp + 12), trace_guest32(g_esp + 16),
+                trace_guest32(g_esp + 20),
+                buf ? trace_guest32(buf + 0x1Cu) : 0,
+                buf ? trace_guest32(buf + 0x48u) : 0,
+                buf ? trace_guest32(buf + 0x54u) : 0,
+                buf ? trace_guest32(buf + 0x58u) : 0);
+        fflush(stderr);
+    }
+    fixed_1a60c0_body();
+    if (trace_load_on() && shown <= 8) {
+        fprintf(stderr, "  [TRACE] 1A60C0 leave eax=0x%08X\n", g_eax);
+        fflush(stderr);
+    }
+}
+
+/* ── Hand-written replacement for the FPU stub at 0x002000C8 ──
+ * Bytes: fstp st(0); fstp st(0); fldz; ret. The lifter split this region
+ * into sub_002000BC/sub_002000CA and dropped the 0x2000C8 entry point,
+ * which Bink code calls through a table. */
+static void fixed_2000c8(void)
+{
+    g_fp_top = (g_fp_top + 1u) & 7u;    /* fstp st(0) */
+    g_fp_top = (g_fp_top + 1u) & 7u;    /* fstp st(0) */
+    g_fp_top = (g_fp_top + 7u) & 7u;    /* fldz */
+    g_fp_stack[g_fp_top] = 0.0;
+    g_esp += 4;                         /* ret */
+}
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
+    if (xbox_va == 0x001DAA30u)
+        return (recomp_func_t)fixed_1daa30;
+    if (xbox_va == 0x001A60C0u)
+        return (recomp_func_t)fixed_1a60c0;
+    if (xbox_va == 0x002000C8u)
+        return (recomp_func_t)fixed_2000c8;
     if (trace_load_on()) {
         switch (xbox_va) {
         case 0x00189F30u: return (recomp_func_t)trace_lock;
@@ -905,6 +1730,9 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x000411E0u: return (recomp_func_t)trace_411e0;
         case 0x000783C0u: return (recomp_func_t)trace_783c0;
         case 0x000785D0u: return (recomp_func_t)trace_785d0;
+        case 0x000783E0u: return (recomp_func_t)trace_783e0;
+        case 0x00041460u: return (recomp_func_t)trace_41460;
+        case 0x0007C600u: return (recomp_func_t)trace_7c600;
         default: break;
         }
     }
