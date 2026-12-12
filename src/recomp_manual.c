@@ -168,6 +168,10 @@ extern void sub_000A12E0(void);
 extern void sub_000A1260(void);
 extern void sub_000A14B0(void);
 extern void sub_000778A0(void);
+extern void sub_00089B80(void);   /* creates mgr singleton 0x2E5EC8 */
+extern void sub_000411E0(void);   /* ring1 enter/init */
+extern void sub_000783C0(void);   /* frontend child tick loop */
+extern void sub_000785D0(void);
 
 static int trace_load_on(void)
 {
@@ -282,6 +286,16 @@ static void trace_dump_singleton(const char *where)
                 fprintf(stderr, "\n");
             }
         }
+    }
+    {
+        uint32_t s5ec8 = trace_guest32(0x2E5EC8u);
+        if (s5ec8 && s5ec8 < 0x80000000u)
+            fprintf(stderr,
+                    "  [TRACE] %s s5EC8=0x%08X f8=%u byte1B4=0x%02X "
+                    "vt=0x%08X\n",
+                    where, s5ec8, trace_guest32(s5ec8 + 8),
+                    trace_guest32(s5ec8 + 0x1B4) & 0xFFu,
+                    trace_guest32(s5ec8));
     }
     {
         uint32_t mgr = trace_guest32(0x2E5988u);
@@ -747,69 +761,47 @@ TRACE_WRAP(trace_a12e0,  0x000A12E0u, sub_000A12E0)
 TRACE_WRAP(trace_a1260,  0x000A1260u, sub_000A1260)
 TRACE_WRAP(trace_a14b0,  0x000A14B0u, sub_000A14B0)
 TRACE_WRAP(trace_778a0,  0x000778A0u, sub_000778A0)
+TRACE_WRAP(trace_89b80,  0x00089B80u, sub_00089B80)
+TRACE_WRAP(trace_411e0,  0x000411E0u, sub_000411E0)
+TRACE_WRAP(trace_783c0,  0x000783C0u, sub_000783C0)
+TRACE_WRAP(trace_785d0,  0x000785D0u, sub_000785D0)
 
 /* Direct-call counts. Only reached when built with RECOMP_CALL_PROFILE;
  * harmless otherwise (nothing calls it). Watched VAs are the loading
  * loop (sub_0004FCF0), its done-flag setter (sub_0004FDC0), the tick
  * (sub_00044E80), the per-frame timer reads in the loop (sub_001833E0),
  * and the queue processor (sub_001F3CE0). */
+static const uint32_t s_watch_vas[] = { 0x00014068u, 0x00014BB0u, 0x00040FF0u, 0x000411A0u, 0x000411E0u, 0x000413B0u, 0x000414A0u, 0x00041690u, 0x000416A0u, 0x00044E80u, 0x00045030u, 0x00045300u, 0x00045370u, 0x00045460u, 0x000454D0u, 0x000454F0u, 0x00045540u, 0x000456F0u, 0x00045720u, 0x0004FC70u, 0x0004FCF0u, 0x0004FDC0u, 0x000522A0u, 0x000572B0u, 0x0005A0B0u, 0x0005AC80u, 0x0005AC85u, 0x0005B310u, 0x00064340u, 0x000731A0u, 0x000731D0u, 0x00073A20u, 0x00074440u, 0x00076400u, 0x00076670u, 0x000773C0u, 0x000775D0u, 0x000775F0u, 0x00077630u, 0x00077660u, 0x00077700u, 0x000778A0u, 0x000783C0u, 0x000785D0u, 0x0007C4C0u, 0x0007C950u, 0x0007D080u, 0x0007D100u, 0x0007D2E0u, 0x0007DFE0u, 0x00080210u, 0x00089AD0u, 0x00087FE0u, 0x000881C0u, 0x0007B670u, 0x00079E00u, 0x00089B80u, 0x0008A4B0u, 0x000A0530u, 0x000A08D0u, 0x000A0D50u, 0x000A1110u, 0x000A1260u, 0x000A12E0u, 0x000A1480u, 0x000A1490u, 0x000A14B0u, 0x000A1880u, 0x000A1890u, 0x000A18A0u, 0x000A18B0u, 0x000A1EC0u, 0x000A3D80u, 0x000A42C0u, 0x000DDB10u, 0x00119F70u, 0x001245D0u, 0x00130820u, 0x001830F0u, 0x00183100u, 0x001833E0u, 0x001834A0u, 0x001835A0u, 0x00189F30u, 0x00189F40u, 0x001912D0u, 0x001912E0u, 0x001F38D0u, 0x001F3CE0u, 0x001F4000u, 0x001F4050u, 0x0020B770u };
+static unsigned long long s_watch_counts[sizeof(s_watch_vas) / sizeof(s_watch_vas[0])];
+
 void recomp_call_profile_hit(uint32_t va)
 {
+    unsigned i;
     unsigned long long k;
-    switch (va) {
-    case 0x0004FCF0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00044E80u: { static unsigned long long n; k = ++n; break; }
-    case 0x0004FDC0u: { static unsigned long long n; k = ++n; break; }
-    case 0x001833E0u: { static unsigned long long n; k = ++n; break; }
-    case 0x001F3CE0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000522A0u: { static unsigned long long n; k = ++n; break; }
-    case 0x001F4050u: { static unsigned long long n; k = ++n; break; }
-    case 0x001F38D0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00130820u: { static unsigned long long n; k = ++n; break; }
-    case 0x000454D0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00045300u: { static unsigned long long n; k = ++n; break; }
-    case 0x00045370u: { static unsigned long long n; k = ++n; break; }
-    case 0x00045460u: { static unsigned long long n; k = ++n; break; }
-    case 0x00041690u: { static unsigned long long n; k = ++n; break; }
-    case 0x000416A0u: { static unsigned long long n; k = ++n; break; }
-    case 0x0020B770u: { static unsigned long long n; k = ++n; break; }
-    case 0x000454F0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00040FF0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000414A0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000572B0u: { static unsigned long long n; k = ++n; break; }
-    case 0x0005A0B0u: { static unsigned long long n; k = ++n; break; }
-    case 0x0005AC80u: { static unsigned long long n; k = ++n; break; }
-    case 0x0005AC85u: { static unsigned long long n; k = ++n; break; }
-    case 0x0005B310u: { static unsigned long long n; k = ++n; break; }
-    case 0x00014068u: { static unsigned long long n; k = ++n; break; }
-    case 0x00014BB0u: { static unsigned long long n; k = ++n; break; }
-    case 0x001245D0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000A0530u: { static unsigned long long n; k = ++n; break; }
-    case 0x000A1EC0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000A3D80u: { static unsigned long long n; k = ++n; break; }
-    case 0x000A42C0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00076400u: { static unsigned long long n; k = ++n; break; }
-    case 0x00064340u: { static unsigned long long n; k = ++n; break; }
-    case 0x0007DFE0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00080210u: { static unsigned long long n; k = ++n; break; }
-    case 0x0008A4B0u: { static unsigned long long n; k = ++n; break; }
-    case 0x0004FC70u: { static unsigned long long n; k = ++n; break; }
-    case 0x000731A0u: { static unsigned long long n; k = ++n; break; }
-    case 0x000731D0u: { static unsigned long long n; k = ++n; break; }
-    case 0x00073A20u: { static unsigned long long n; k = ++n; break; }
-    case 0x00074440u: { static unsigned long long n; k = ++n; break; }
-    default: return;
+    for (i = 0; i < sizeof(s_watch_vas) / sizeof(s_watch_vas[0]); i++) {
+        if (s_watch_vas[i] == va)
+            break;
     }
+    if (i == sizeof(s_watch_vas) / sizeof(s_watch_vas[0]))
+        return;
+    k = ++s_watch_counts[i];
     if (!trace_load_on())
         return;
-    if (k <= 60 || (va == 0x001833E0u && k % 600 == 0)) {
+    if (k <= 3 || (va == 0x001833E0u && k % 600 == 0)) {
         fprintf(stderr, "[TRACE] tid=%lu call 0x%08X #%llu ecx=0x%08X "
-                "arg1=0x%08X tailC=%u\n",
+                "arg1=0x%08X\n",
                 GetCurrentThreadId(), va, k, g_ecx,
-                trace_guest32(g_esp + 4),
-                g_ecx && g_ecx < 0x80000000u ? trace_guest32(g_ecx + 0xC) : 0);
-        if (va == 0x001833E0u && k % 600 == 0)
+                trace_guest32(g_esp + 4));
+        if (va == 0x001833E0u && k % 600 == 0) {
+            unsigned j;
+            fprintf(stderr, "  [TRACE] counts:");
+            for (j = 0; j < sizeof(s_watch_vas) / sizeof(s_watch_vas[0]); j++)
+                if (s_watch_counts[j])
+                    fprintf(stderr, " %05X:%llu", s_watch_vas[j] & 0xFFFFF,
+                            s_watch_counts[j]);
+            fprintf(stderr, "\n");
             trace_dump_singleton("timer");
+        }
         fflush(stderr);
     }
 }
@@ -873,6 +865,10 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         case 0x000A1260u: return (recomp_func_t)trace_a1260;
         case 0x000A14B0u: return (recomp_func_t)trace_a14b0;
         case 0x000778A0u: return (recomp_func_t)trace_778a0;
+        case 0x00089B80u: return (recomp_func_t)trace_89b80;
+        case 0x000411E0u: return (recomp_func_t)trace_411e0;
+        case 0x000783C0u: return (recomp_func_t)trace_783c0;
+        case 0x000785D0u: return (recomp_func_t)trace_785d0;
         default: break;
         }
     }
