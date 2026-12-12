@@ -40,6 +40,7 @@
 
 /* xboxrecomp runtime headers */
 #include <xbox/xboxrecomp.h>
+#include "recomp/xbox_ordinal_remap.h"
 
 /*
  * If xboxrecomp.h is not an umbrella header in your setup, include
@@ -221,6 +222,8 @@ extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern MCPXAPUState *g_apu_state;
 extern int xbox_Nv2aMirrorFence(uint32_t device_ptr_va, uint32_t put_off,
                                uint32_t get_ptr_off);
+extern void xbox_kernel_set_ordinal_remap(const unsigned short *map,
+                                          int count);
 
 static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 {
@@ -358,7 +361,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      *
      * 0x00232C68 is this title's D3D device pointer storage; the two offsets
      * are the fields its kick path reads. */
-    xbox_Nv2aMirrorFence(0x00232C68u, 0x2C, 0x30);
+    if (xbox_Nv2aMirrorFence(0x00232C68u, 0x2C, 0x30) != 0) {
+        MessageBoxA(NULL, "NV2A fence mirror registration failed "
+                    "(device 0x00232C68, PUT +0x2C -> *(GET +0x30)).\n"
+                    "The title's submit path waits on this fence and "
+                    "would hang silently.",
+                    "Recomp", MB_ICONERROR);
+        free(xbe_data);
+        return 1;
+    }
 
     /* Bring up the emulated APU.
      *
@@ -369,13 +380,31 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * base. */
     if (getenv("RECOMP_AC97_READY")) {
         g_apu_state = mcpx_apu_init_standalone((uint8_t *)xbox_GetMemoryBase());
-        fprintf(stderr, "[BOOT] emulated APU %s\n",
-                g_apu_state ? "up" : "FAILED to initialise");
+        if (!g_apu_state) {
+            /* Continuing without the model leaves trapped APU accesses
+             * with nothing to answer them: the access violation that
+             * follows looks unrelated to audio. Fail here, where the
+             * cause is named. (Unset RECOMP_AC97_READY to boot without
+             * APU emulation.) */
+            MessageBoxA(NULL, "Emulated APU failed to initialise "
+                        "(RECOMP_AC97_READY is set).",
+                        "Recomp", MB_ICONERROR);
+            free(xbe_data);
+            return 1;
+        }
+        fprintf(stderr, "[BOOT] emulated APU up\n");
     }
 
     /* Step 3: Initialize Xbox kernel */
     printf("Initializing Xbox kernel replacement...\n");
     xbox_kernel_init();
+
+    /* Per-title ordinal remap (generated, currently identity). Must be
+     * installed after xbox_kernel_init() and before the bridge copies
+     * the thunk table, or a regenerated non-identity map would silently
+     * never take effect. */
+    xbox_kernel_set_ordinal_remap(g_xbox_ordinal_remap,
+                                  XBOX_ORDINAL_REMAP_COUNT);
 
     /* Step 4: Set game directory for file I/O path translation */
     {
