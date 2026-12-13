@@ -28,6 +28,16 @@ file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/recomp/gen/*.c"
 )
 
+if(MSVC)
+    # Generated TUs are 1.5-2.6 MB of huge guest functions: MSVC /O2's
+    # optimizer blows up on them (Windows CI build ran for hours
+    # while Linux/gcc finished in minutes). /O1 keeps nearly all of
+    # the runtime speed at a fraction of the compile cost; /bigobj
+    # for the object size. Toolkit/manual TUs keep /O2.
+    set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "/O1;/bigobj")
+endif()
+
 if(WIN32)
     set(GAME_MAIN src/main.c)
 else()
