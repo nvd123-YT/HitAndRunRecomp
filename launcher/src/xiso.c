@@ -11,6 +11,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#define fseeko(f, o, w) _fseeki64(f, (__int64)(o), (w))
 #else
 #include <sys/types.h>
 #endif

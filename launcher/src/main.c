@@ -31,11 +31,32 @@
 #define strncasecmp _strnicmp
 #define popen _popen
 #define pclose _pclose
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+#endif
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#endif
+static int hr_setenv(const char *k, const char *v, int overwrite)
+{
+    (void)overwrite;
+    return _putenv_s(k, v);
+}
+static int hr_unsetenv(const char *k) { return _putenv_s(k, ""); }
+#define setenv hr_setenv
+#define unsetenv hr_unsetenv
+static char *hr_realpath(const char *p, char *r)
+{
+    /* Callers pass >=1024-byte buffers. */
+    return r ? _fullpath(r, p, 1024) : NULL;
+}
+#define realpath hr_realpath
 #endif
 #include <ctype.h>
 #include <math.h>
 #include <sys/stat.h>
 
+#define SDL_MAIN_HANDLED 1
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include "xiso.h"
