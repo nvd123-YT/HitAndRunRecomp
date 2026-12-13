@@ -1187,7 +1187,7 @@ static void tab_display(void)
 
 static void tab_controls(void)
 {
-    int x = 16, y = 14, i;
+    int x = 16, y = 96, i;
     draw_text(x, y, "Keyboard controls (pad 1)", k_fg, g_font_bold); y += 22;
     draw_text(x, y, "Click Bind, then press a key. Bind again adds another key (max 4).",
               k_dim, g_font); y += 20;
@@ -1226,7 +1226,7 @@ static void tab_controls(void)
 
 static void tab_pads(void)
 {
-    int x = 16, y = 14, i;
+    int x = 16, y = 96, i;
     draw_text(x, y, "Controller controls", k_fg, g_font_bold); y += 24;
     if (g_pad) {
         char buf[256];
@@ -1267,7 +1267,7 @@ static void tab_pads(void)
 
 static void tab_mods(void)
 {
-    int x = 16, y = 14, i;
+    int x = 16, y = 96, i;
     draw_text(x, y, "Mods", k_fg, g_font_bold); y += 24;
     draw_text(x, y, "A mod folder mirrors the game folder: files with the same",
               k_dim, g_font); y += 18;
@@ -1603,7 +1603,6 @@ int main(int argc, char **argv)
         }
 
         log_pane(16, 600, 1008);
-        SDL_RenderPresent(g_ren);
         {
             /* HR_LAUNCHER_SHOT=<bmp>: dump the window once, then quit
              * (visual debugging of layout). HR_LAUNCHER_TAB=<n> picks
@@ -1622,7 +1621,6 @@ int main(int argc, char **argv)
                     /* pump a few frames so the first tab is drawn */
                     static int frames;
                     if (++frames >= 3) {
-                        glFinishSafe:;
                         SDL_RenderReadPixels(g_ren, NULL, SDL_PIXELFORMAT_RGBA8888, px, w * 4);
                         f = fopen(shot, "wb");
                         if (f) {
@@ -1640,7 +1638,7 @@ int main(int argc, char **argv)
                             for (y2 = 0; y2 < (uint32_t)h; y2++) {
                                 const uint8_t *r = px + (size_t)(h - 1 - y2) * w * 4;
                                 for (x2 = 0; x2 < (uint32_t)w; x2++) {
-                                    uint8_t bgr[3] = { r[x2*4+2], r[x2*4+1], r[x2*4] };
+                                    uint8_t bgr[3] = { r[x2*4+1], r[x2*4+2], r[x2*4+3] };
                                     fwrite(bgr, 1, 3, f);
                                 }
                                 if (pad) { static const uint8_t z[4] = {0,0,0,0}; fwrite(z, 1, 4 - pad, f); }
@@ -1653,6 +1651,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+        SDL_RenderPresent(g_ren);
         SDL_Delay(16);
     }
 
