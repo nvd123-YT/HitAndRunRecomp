@@ -23,11 +23,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <strings.h>
+#include <unistd.h>
+#else
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#define popen _popen
+#define pclose _pclose
+#endif
 #include <ctype.h>
 #include <math.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include <SDL.h>
 #include <SDL_ttf.h>
