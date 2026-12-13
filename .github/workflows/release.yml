@@ -25,7 +25,7 @@ jobs:
         with:
           submodules: recursive
       - name: Install dependencies
-        run: brew install cmake ninja sdl2 sdl2_ttf freetype
+        run: brew install cmake ninja sdl2 sdl2_ttf freetype libepoxy
       - name: Build game
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
