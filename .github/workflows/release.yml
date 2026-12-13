@@ -73,13 +73,21 @@ jobs:
         with:
           submodules: recursive
       - name: Install SDL2/TTF via vcpkg
-        run: vcpkg install sdl2 sdl2-ttf freetype --triplet x64-windows
+        run: |
+          $vc = if (Test-Path "C:\vcpkg\vcpkg.exe") { "C:\vcpkg\vcpkg.exe" } else { "vcpkg" }
+          & $vc install sdl2 sdl2-ttf freetype --triplet x64-windows
       - name: Locate vcpkg
         id: vcpkg
         run: |
-          $root = $env:VCPKG_ROOT
-          if (-not $root -or -not (Test-Path "$root\scripts\buildsystems\vcpkg.cmake")) {
-            $root = Split-Path (Get-Command vcpkg).Source
+          # Prefer the standalone C:\vcpkg tree (where the install step
+          # put the packages): $env:VCPKG_ROOT on windows-latest points
+          # at the VS-bundled vcpkg, which has no installed packages.
+          $root = "C:\vcpkg"
+          if (-not (Test-Path "$root\installed\x64-windows\share\sdl2")) {
+            $root = $env:VCPKG_ROOT
+            if (-not $root -or -not (Test-Path "$root\scripts\buildsystems\vcpkg.cmake")) {
+              $root = Split-Path (Get-Command vcpkg).Source
+            }
           }
           "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "vcpkg root: $root"
@@ -92,7 +100,7 @@ jobs:
           cmake --build build --parallel 4
       - name: Build launcher
         run: |
-          cmake -B build-launcher -S launcher -DCMAKE_BUILD_TYPE=Release `
+          cmake -B build-launcher -S launcher -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build-launcher --parallel 4
       - name: Stage portable zip
