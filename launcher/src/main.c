@@ -103,6 +103,7 @@ typedef struct {
     int linear_scale;
     int fullscreen;
     int rewind;
+    int persp_uv;
     /* mods: parallel arrays */
     char *mods[32];
     int mod_on[32];
@@ -129,6 +130,7 @@ static void settings_defaults(void)
     S.linear_scale = 0;
     S.fullscreen = 0;
     S.rewind = 0;
+    S.persp_uv = 1;
 }
 
 static void ini_path(char *out, size_t n, const char *name)
@@ -167,6 +169,7 @@ static void settings_load(void)
         else if (!strcmp(line, "linear_scale")) S.linear_scale = atoi(eq + 1);
         else if (!strcmp(line, "fullscreen")) S.fullscreen = atoi(eq + 1);
         else if (!strcmp(line, "rewind")) S.rewind = atoi(eq + 1);
+        else if (!strcmp(line, "persp_uv")) S.persp_uv = atoi(eq + 1);
         else if (!strncmp(line, "mod", 3) && isdigit((unsigned char)line[3])) {
             int idx = atoi(line + 3);
             const char *rest = strchr(line + 3, '_');
@@ -205,8 +208,8 @@ static void settings_save(void)
     if (S.source_dir) fprintf(f, "source_dir=%s\n", S.source_dir);
     fprintf(f, "win_w=%d\nwin_h=%d\n", S.win_w, S.win_h);
     fprintf(f, "render_scale=%g\n", (double)S.render_scale);
-    fprintf(f, "fps_mode=%d\nvsync=%d\nlinear_scale=%d\nfullscreen=%d\nrewind=%d\n",
-            S.fps_mode, S.vsync, S.linear_scale, S.fullscreen, S.rewind);
+    fprintf(f, "fps_mode=%d\nvsync=%d\nlinear_scale=%d\nfullscreen=%d\nrewind=%d\npersp_uv=%d\n",
+            S.fps_mode, S.vsync, S.linear_scale, S.fullscreen, S.rewind, S.persp_uv);
     for (i = 0; i < S.nmods; i++) {
         if (S.mods[i]) {
             fprintf(f, "mod%d=%s\n", i, S.mods[i]);
@@ -795,6 +798,7 @@ static void launch_game(void)
         setenv("RECOMP_SCALE_LINEAR", S.linear_scale ? "1" : "0", 1);
         setenv("RECOMP_FULLSCREEN", S.fullscreen ? "1" : "0", 1);
         setenv("RECOMP_REWIND", S.rewind ? "1" : "0", 1);
+        setenv("RECOMP_GL_AFFINE_UV", S.persp_uv ? "0" : "1", 1);
         switch (S.fps_mode) {
         case 1: setenv("RECOMP_VBLANK", "paced", 1); setenv("RECOMP_VBLANK_HZ", "30", 1); break;
         case 2: setenv("RECOMP_VBLANK", "0", 1); unsetenv("RECOMP_VBLANK_HZ"); break;
@@ -1172,6 +1176,10 @@ static void tab_display(void)
                S.fullscreen) && mouse_clicked(1)) {
         S.fullscreen = !S.fullscreen; settings_save();
     }
+    if (button(x + 562, y + 72, 210, 28, S.persp_uv ? "Persp UVs: ON" : "Persp UVs: OFF (affine)",
+               S.persp_uv) && mouse_clicked(1)) {
+        S.persp_uv = !S.persp_uv; settings_save();
+    }
     y += 140;
     draw_text(x + 12, y, "Tip: in game, Esc opens the presenter menu (scale / fullscreen / vsync).",
               k_dim, g_font);
@@ -1264,7 +1272,7 @@ static void tab_mods(void)
     draw_text(x, y, "A mod folder mirrors the game folder: files with the same",
               k_dim, g_font); y += 18;
     draw_text(x, y, "relative path shadow the game's own copies. Keep mods read-only.",
-              k_dim, g_font); y += 28;
+              k_dim, g_font); y += 34;
     for (i = 0; i < S.nmods; i++) {
         if (!S.mods[i])
             continue;
@@ -1311,9 +1319,9 @@ static void tab_saves(void)
     draw_text(x, y, "In game:  F5 save state   F9 load state   F6 rewind step   F8 toggle rewind",
               k_dim, g_font); y += 20;
     draw_text(x, y, "Snapshots pause all emulation threads and copy guest RAM +",
-              k_dim, g_font); y += 18;
+              k_dim, g_font); y += 22;
     draw_text(x, y, "per-thread registers. If a snapshot cannot park every thread",
-              k_dim, g_font); y += 18;
+              k_dim, g_font); y += 22;
     draw_text(x, y, "it refuses cleanly -- just press F5 again in a moment.",
               k_dim, g_font); y += 28;
     if (button(x, y, 200, 28, S.rewind ? "Rewind: ON" : "Rewind: OFF", S.rewind) &&
@@ -1596,6 +1604,55 @@ int main(int argc, char **argv)
 
         log_pane(16, 600, 1008);
         SDL_RenderPresent(g_ren);
+        {
+            /* HR_LAUNCHER_SHOT=<bmp>: dump the window once, then quit
+             * (visual debugging of layout). HR_LAUNCHER_TAB=<n> picks
+             * the initial tab. */
+            static const char *shot = (const char *)-1;
+            if (shot == (const char *)-1) {
+                shot = getenv("HR_LAUNCHER_SHOT");
+                const char *tab = getenv("HR_LAUNCHER_TAB");
+                if (tab) g_tab = atoi(tab);
+            }
+            if (shot) {
+                int w = 1040, h = 760;
+                uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
+                FILE *f;
+                if (px) {
+                    /* pump a few frames so the first tab is drawn */
+                    static int frames;
+                    if (++frames >= 3) {
+                        glFinishSafe:;
+                        SDL_RenderReadPixels(g_ren, NULL, SDL_PIXELFORMAT_RGBA8888, px, w * 4);
+                        f = fopen(shot, "wb");
+                        if (f) {
+                            uint32_t y2, x2, rowpx = (uint32_t)w * 3, pad = rowpx & 3;
+                            uint8_t hdr[54] = { 0 };
+                            hdr[0] = 'B'; hdr[1] = 'M';
+                            *(uint32_t *)(hdr + 2) = 54 + (uint32_t)h * (rowpx + (pad ? 4 - pad : 0));
+                            *(uint32_t *)(hdr + 10) = 54;
+                            *(uint32_t *)(hdr + 14) = 40;
+                            *(int32_t *)(hdr + 18) = w;
+                            *(int32_t *)(hdr + 22) = h;
+                            *(uint16_t *)(hdr + 26) = 1;
+                            *(uint16_t *)(hdr + 28) = 24;
+                            fwrite(hdr, 1, 54, f);
+                            for (y2 = 0; y2 < (uint32_t)h; y2++) {
+                                const uint8_t *r = px + (size_t)(h - 1 - y2) * w * 4;
+                                for (x2 = 0; x2 < (uint32_t)w; x2++) {
+                                    uint8_t bgr[3] = { r[x2*4+2], r[x2*4+1], r[x2*4] };
+                                    fwrite(bgr, 1, 3, f);
+                                }
+                                if (pad) { static const uint8_t z[4] = {0,0,0,0}; fwrite(z, 1, 4 - pad, f); }
+                            }
+                            fclose(f);
+                        }
+                        free(px);
+                        quit = 1;
+                    }
+                }
+            }
+        }
         SDL_Delay(16);
     }
 
