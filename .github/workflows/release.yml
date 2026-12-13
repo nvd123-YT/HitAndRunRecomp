@@ -9,6 +9,12 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (blank = auto v< latest tag patch+1, or v<date>.<sha> if none)'
+        required: false
+        type: string
 
 jobs:
   macos:
@@ -166,9 +172,36 @@ jobs:
           name: HitAndRunRecomp-Linux-x86_64
           path: HitAndRunRecomp-Linux-x86_64.AppImage
 
+  version:
+    # Compute the release version once: explicit dispatch input, else the
+    # pushed tag, else bump the latest v* tag's patch, else date+sha.
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            echo "tag=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
+            if [ -n "$latest" ]; then
+              next=$(echo "$latest" | awk -F. -v OFS=. '{$NF++; print}')
+              echo "tag=$next" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [macos, windows, linux]
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    needs: [version, macos, windows, linux]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -191,6 +224,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ needs.version.outputs.tag }}
           generate_release_notes: true
           files: |
             artifacts/**/*.dmg

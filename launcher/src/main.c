@@ -828,19 +828,38 @@ static SDL_Thread *g_thread;
 static char g_winw_text[16], g_winh_text[16];
 static int g_field_focus;         /* 0 none, 1 winw, 2 winh */
 
+static void draw_text(int x, int y, const char *s, SDL_Color c, TTF_Font *f);
+static void draw_text_clipped(int x, int y, const char *s, SDL_Color c,
+                              TTF_Font *f, int maxw)
+{
+    SDL_Rect clip;
+    if (maxw <= 0) { draw_text(x, y, s, c, f); return; }
+    clip.x = x; clip.y = y - 2; clip.w = maxw; clip.h = 24;
+    SDL_RenderSetClipRect(g_ren, &clip);
+    draw_text(x, y, s, c, f);
+    SDL_RenderSetClipRect(g_ren, NULL);
+}
+
+static int g_button_accent;   /* 0 normal, 1 green (PLAY), consumed by next button() */
+
 static void draw_text(int x, int y, const char *s, SDL_Color c, TTF_Font *f)
 {
     SDL_Surface *surf;
     SDL_Texture *tex;
-    SDL_Rect dst;
+    SDL_Rect dst, clip;
     if (!s || !*s)
         return;
+    clip.x = x > 0 ? x : 0; clip.y = y - 2;
+    clip.w = 1032 - clip.x; clip.h = 26;
+    if (clip.w < 8) return;
+    SDL_RenderSetClipRect(g_ren, &clip);
     surf = TTF_RenderUTF8_Blended(f ? f : g_font, s, c);
     if (!surf)
         return;
     tex = SDL_CreateTextureFromSurface(g_ren, surf);
     dst.x = x; dst.y = y; dst.w = surf->w; dst.h = surf->h;
     SDL_RenderCopy(g_ren, tex, NULL, &dst);
+    SDL_RenderSetClipRect(g_ren, NULL);
     SDL_DestroyTexture(tex);
     SDL_FreeSurface(surf);
 }
@@ -860,27 +879,55 @@ static void panel(int x, int y, int w, int h, SDL_Color c)
     SDL_RenderFillRect(g_ren, &r);
 }
 
+static void card(int x, int y, int w, int h)
+{
+    SDL_Rect r = { x, y, w, h };
+    SDL_SetRenderDrawColor(g_ren, 26, 29, 38, 255);
+    SDL_RenderFillRect(g_ren, &r);
+    SDL_SetRenderDrawColor(g_ren, 74, 84, 104, 255);
+    SDL_RenderDrawRect(g_ren, &r);
+    SDL_SetRenderDrawColor(g_ren, 255, 214, 64, 255);
+    SDL_RenderDrawLine(g_ren, x, y, x + w, y);
+}
+
 static int button(int x, int y, int w, int h, const char *label, int active)
 {
-    SDL_Color bg = active ? (SDL_Color){ 46, 110, 180, 255 }
-                          : (SDL_Color){ 52, 56, 66, 255 };
+    SDL_Color bg;
     SDL_Color fg = { 235, 238, 245, 255 };
-    int mx, my;
+    SDL_Rect r = { x, y, w, h };
+    int mx, my, hover;
     (void)SDL_GetMouseState(&mx, &my);
+    hover = mx >= x && mx < x + w && my >= y && my < y + h;
+    if (g_button_accent == 1)
+        bg = hover ? (SDL_Color){ 62, 190, 96, 255 }
+                   : (SDL_Color){ 38, 140, 66, 255 };
+    else
+        bg = active ? (SDL_Color){ 46, 110, 180, 255 }
+                : hover ? (SDL_Color){ 66, 72, 86, 255 }
+                        : (SDL_Color){ 48, 52, 62, 255 };
+    g_button_accent = 0;
     panel(x, y, w, h, bg);
-    panel(x, y, w, 2, (SDL_Color){ 255, 255, 255, 40 });
-    draw_text(x + 8, y + (h - 18) / 2, label, fg, g_font);
-    return mx >= x && mx < x + w && my >= y && my < y + h &&
-           (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LEFT);
+    SDL_SetRenderDrawColor(g_ren, active ? 120u : 84u, active ? 190u : 94u,
+                           active ? 255u : 112u, 255);
+    SDL_RenderDrawRect(g_ren, &r);
+    draw_text_clipped(x + 8, y + (h - 18) / 2, label, fg, g_font, w - 12);
+    /* Hover only: callers AND with the per-frame released edge
+     * (mouse_clicked), which fires on the release frame when the
+     * button is already up -- requiring down-level here too made
+     * every button dead. */
+    return hover;
 }
+
+/* Mouse edges are computed once per frame in main() and shared by
+ * every button: the old per-call tracker let only the first button
+ * checked each frame see the click edge -- everything else was
+ * dead. */
+static int g_mouse_released_edge;
 
 static int mouse_clicked(int release_edge)
 {
-    static int prev;
-    int now = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LEFT) != 0;
-    int fired = release_edge ? (prev && !now) : (!prev && now);
-    prev = now;
-    return fired;
+    (void)release_edge;
+    return g_mouse_released_edge;
 }
 
 static const SDL_Color k_fg = { 232, 235, 242, 255 };
@@ -923,24 +970,32 @@ static char g_src_status[256];
 
 static void tab_game(int *click_y_fix)
 {
-    int x = 16, y = 16;
+    int x = 16, y = 96;
     char buf[1024];
     const char *gd;
 
     (void)click_y_fix;
-    draw_text(x, y, "Your game copy", k_fg, g_font_bold); y += 30;
-    draw_text(x, y, "The launcher does not include game files. Drop your disc image",
-              k_dim, g_font); y += 18;
-    draw_text(x, y, "(.iso / .xiso.iso) here, or browse to your extracted folder.",
-              k_dim, g_font); y += 26;
+    card(x, y, 1008, 196);
+    draw_text(x + 12, y + 8, "YOUR GAME COPY", (SDL_Color){ 255, 214, 64, 255 }, g_font_bold);
+    draw_text(x + 12, y + 32, "The launcher does not include game files. Drop your disc image",
+              k_dim, g_font);
+    draw_text(x + 12, y + 54, "(.iso / .xiso.iso) here, or browse to your extracted folder.",
+              k_dim, g_font);
 
-    panel(x, y, 560, 28, (SDL_Color){ 30, 33, 42, 255 });
-    draw_text(x + 8, y + 5, S.game_path ? S.game_path : "(nothing selected)",
-              S.game_path ? k_fg : k_dim, g_font);
-    if (button(x + 570, y, 90, 28, "Browse", 0) && mouse_clicked(1)) {
+    panel(x + 12, y + 84, 560, 28, (SDL_Color){ 30, 33, 42, 255 });
+    {
+        const char *disp = S.game_path ? S.game_path : "(nothing selected)";
+        char elided[1024];
+        if (text_w(disp, g_font) > 544) {
+            const char *tail = disp + strlen(disp) - 70;
+            snprintf(elided, sizeof elided, "...%s", tail);
+            disp = elided;
+        }
+        draw_text_clipped(x + 20, y + 89, disp,
+                          S.game_path ? k_fg : k_dim, g_font, 544);
+    }
+    if (button(x + 582, y + 84, 90, 28, "Browse", 0) && mouse_clicked(1)) {
         char pick[1024];
-        /* try file first; folder browse via second attempt is awkward:
-         * ask for a file; folders can be dropped. */
         if (pick_path(pick, sizeof pick, 0)) {
             setting_set_str(&S.game_path, pick);
             S.extracted_dir = NULL;
@@ -953,14 +1008,14 @@ static void tab_game(int *click_y_fix)
             log_line("Game copy selected.");
         }
     }
-    y += 38;
+    y += 126;
 
     gd = extracted_game_dir();
     if (S.game_path && is_disc_image(S.game_path)) {
         if (gd) {
-            draw_text(x, y, "Disc extracted and ready.", k_good, g_font);
+            draw_text(x + 12, y, "Disc extracted and ready.", k_good, g_font);
         } else {
-            draw_text(x, y, "Disc selected, not extracted yet.", k_dim, g_font);
+            draw_text(x + 12, y, "Disc selected, not extracted yet.", k_dim, g_font);
             if (button(x + 300, y - 4, 120, 26, "Extract", 0) && mouse_clicked(1) &&
                 g_extract_done != 1) {
                 g_extract_done = 1;
@@ -968,71 +1023,73 @@ static void tab_game(int *click_y_fix)
                 g_thread = SDL_CreateThread(extract_thread, "extract", NULL);
             }
         }
-        y += 26;
+        y += 24;
         if (g_extract_done == 1) {
-            panel(x, y, 420, 14, (SDL_Color){ 40, 44, 54, 255 });
-            panel(x, y, (int)(420 * g_extract_pct / 100.0), 14,
+            panel(x + 12, y, 420, 14, (SDL_Color){ 40, 44, 54, 255 });
+            panel(x + 12, y, (int)(420 * g_extract_pct / 100.0), 14,
                   (SDL_Color){ 46, 160, 90, 255 });
             y += 20;
         }
     } else if (S.game_path && gd) {
-        draw_text(x, y, "Extracted folder ready (default.xbe found).", k_good, g_font);
-        y += 26;
+        draw_text(x + 12, y, "Extracted folder ready (default.xbe found).", k_good, g_font);
+        y += 24;
     } else if (S.game_path) {
-        draw_text(x, y, "Folder has no default.xbe -- pick the game folder itself.",
+        draw_text(x + 12, y, "Folder has no default.xbe -- pick the game folder itself.",
                   k_bad, g_font);
-        y += 26;
+        y += 24;
     }
 
-    y += 10;
-    if (button(x, y, 200, 40, "PLAY", gd != NULL)) {
-        if (mouse_clicked(1))
+    g_button_accent = 1;
+    if (button(x + 12, y, 220, 42, "PLAY", gd != NULL) && mouse_clicked(1)) {
+        if (gd)
             launch_game();
     }
-    draw_text(x + 215, y + 10, gd ? "Ready. F5 save / F9 load / F6 rewind in game."
+    draw_text(x + 246, y + 12, gd ? "Ready. In game: F5 save, F9 load, F6 rewind."
                                   : "Extract or select a folder first.",
               k_dim, g_font);
-    y += 58;
 
-    draw_text(x, y, "Build the game", k_fg, g_font_bold); y += 26;
+    y = 318;
+    card(x, y, 1008, 168);
+    draw_text(x + 12, y + 8, "BUILD THE GAME", (SDL_Color){ 255, 214, 64, 255 }, g_font_bold);
+    y += 34;
     if (find_source_dir(buf, sizeof buf)) {
         char line2[1200];
         snprintf(line2, sizeof line2, "Sources: %s", buf);
-        draw_text(x, y, line2, k_dim, g_font); y += 20;
-        draw_text(x, y, "Needs CMake + a C compiler + SDL2 development libraries.",
-                  k_dim, g_font); y += 24;
-        if (button(x, y, 180, 30, "Build game", g_build_done == 1) && mouse_clicked(1) &&
+        draw_text_clipped(x + 12, y, line2, k_dim, g_font, 980);
+        y += 22;
+        draw_text(x + 12, y, "Needs CMake + a C compiler + SDL2 development libraries.",
+                  k_dim, g_font); y += 30;
+        if (button(x + 12, y, 180, 30, "Build game", g_build_done == 1) && mouse_clicked(1) &&
             g_build_done != 1) {
             g_build_done = 1;
             g_thread = SDL_CreateThread(build_thread, "build", NULL);
         }
         if (g_build_done == 0)
-            draw_text(x + 195, y + 6, "Build OK -- Play uses it.", k_good, g_font);
+            draw_text(x + 205, y + 6, "Build OK -- Play uses it.", k_good, g_font);
         else if (g_build_done == 2)
-            draw_text(x + 195, y + 6, "Build failed (see build.log).", k_bad, g_font);
+            draw_text(x + 205, y + 6, "Build failed (see build.log).", k_bad, g_font);
         y += 40;
     } else {
-        draw_text(x, y, "No sources found next to the launcher; the bundled",
-                  k_dim, g_font); y += 18;
-        draw_text(x, y, "pre-built game binary is used instead.", k_dim, g_font);
-        y += 36;
+        draw_text(x + 12, y, "No sources found next to the launcher; the bundled", k_dim, g_font);
+        y += 22;
+        draw_text(x + 12, y, "pre-built game binary is used instead.", k_dim, g_font);
+        y += 44;
     }
     {
         char bin[1024];
         if (find_game_bin(bin, sizeof bin)) {
             char line2[1200];
             snprintf(line2, sizeof line2, "Game binary: %s", bin);
-            draw_text(x, y, line2, k_dim, g_font);
+            draw_text_clipped(x + 12, y, line2, k_dim, g_font, 980);
         } else {
-            draw_text(x, y, "Game binary: not found (build it above, or reinstall).",
-                      k_bad, g_font);
+            draw_text(x + 12, y, "Game binary: not found (build it above, or reinstall).", k_bad, g_font);
         }
     }
 }
 
 static void tab_display(void)
 {
-    int x = 16, y = 16;
+    int x = 16, y = 96;
     static const struct { const char *label; int w, h; } wins[] = {
         { "1280x720", 1280, 720 }, { "1920x1080", 1920, 1080 },
         { "2560x1440", 2560, 1440 }, { "3840x2160", 3840, 2160 },
@@ -1042,111 +1099,116 @@ static void tab_display(void)
         { "Native", 1 }, { "2x", 2 }, { "3x", 3 }, { "4x", 4 }, { "6x (8K wide)", 6 },
     };
     int i;
-    (void)i;
 
-    draw_text(x, y, "Window size", k_fg, g_font_bold); y += 28;
+    card(x, y, 1008, 128);
+    draw_text(x + 12, y + 8, "WINDOW SIZE", (SDL_Color){ 255, 214, 64, 255 }, g_font_bold);
     {
-        int bx = x;
+        int bx = x + 12;
         for (i = 0; i < 5; i++) {
             int active = (S.win_w == wins[i].w && S.win_h == wins[i].h);
-            if (button(bx, y, 130, 28, wins[i].label, active) && mouse_clicked(1)) {
+            if (button(bx, y + 32, 150, 28, wins[i].label, active) && mouse_clicked(1)) {
                 S.win_w = wins[i].w; S.win_h = wins[i].h;
                 snprintf(g_winw_text, sizeof g_winw_text, "%d", S.win_w);
                 snprintf(g_winh_text, sizeof g_winh_text, "%d", S.win_h);
                 settings_save();
             }
-            bx += 138;
+            bx += 158;
         }
     }
-    y += 38;
-    draw_text(x, y, "Custom:", k_dim, g_font);
-    panel(x + 70, y - 3, 80, 26, (SDL_Color){ 30, 33, 42, 255 });
-    draw_text(x + 76, y + 2, g_winw_text, k_fg, g_font);
-    draw_text(x + 158, y, "x", k_dim, g_font);
-    panel(x + 180, y - 3, 80, 26, (SDL_Color){ 30, 33, 42, 255 });
-    draw_text(x + 186, y + 2, g_winh_text, k_fg, g_font);
-    if (button(x + 270, y - 3, 70, 26, "Apply", 0) && mouse_clicked(1)) {
+    draw_text(x + 12, y + 72, "Custom:", k_dim, g_font);
+    panel(x + 82, y + 69, 80, 26, (SDL_Color){ 30, 33, 42, 255 });
+    draw_text(x + 88, y + 74, g_winw_text, k_fg, g_font);
+    draw_text(x + 170, y + 72, "x", k_dim, g_font);
+    panel(x + 192, y + 69, 80, 26, (SDL_Color){ 30, 33, 42, 255 });
+    draw_text(x + 198, y + 74, g_winh_text, k_fg, g_font);
+    if (button(x + 282, y + 69, 70, 26, "Apply", 0) && mouse_clicked(1)) {
         int w = atoi(g_winw_text), h = atoi(g_winh_text);
         if (w >= 320 && h >= 240) {
             S.win_w = w; S.win_h = h; settings_save();
         }
     }
-    y += 42;
+    y += 148;
 
-    draw_text(x, y, "Render resolution (graphical upscale)", k_fg, g_font_bold);
-    y += 28;
+    card(x, y, 1008, 118);
+    draw_text(x + 12, y + 8, "RENDER RESOLUTION (GRAPHICAL UPSCALE)", (SDL_Color){ 255, 214, 64, 255 }, g_font_bold);
     {
-        int bx = x;
+        int bx = x + 12;
         for (i = 0; i < 5; i++) {
             int active = fabsf(S.render_scale - scales[i].s) < 0.01f;
-            if (button(bx, y, 130, 28, scales[i].label, active) && mouse_clicked(1)) {
+            if (button(bx, y + 32, 150, 28, scales[i].label, active) && mouse_clicked(1)) {
                 S.render_scale = scales[i].s;
                 settings_save();
             }
-            bx += 138;
+            bx += 158;
         }
     }
-    y += 22;
-    draw_text(x, y, "Rendered internally at this multiple of the game's own "
-                    "1280x480 surface, then scaled to the window.", k_dim, g_font);
-    y += 40;
+    draw_text(x + 12, y + 72, "Rendered internally at this multiple of the game's own 1280x480 surface,",
+              k_dim, g_font);
+    draw_text(x + 12, y + 94, "then scaled to the window. 6x = 7680 wide (8K).", k_dim, g_font);
+    y += 138;
 
-    draw_text(x, y, "Frame rate", k_fg, g_font_bold); y += 28;
+    card(x, y, 1008, 118);
+    draw_text(x + 12, y + 8, "FRAME RATE & SCALING", (SDL_Color){ 255, 214, 64, 255 }, g_font_bold);
     {
         const char *labels[] = { "Native (60)", "Cap 30", "Unlocked" };
-        int bx = x;
+        int bx = x + 12;
         for (i = 0; i < 3; i++) {
-            if (button(bx, y, 130, 28, labels[i], S.fps_mode == i) && mouse_clicked(1)) {
+            if (button(bx, y + 32, 150, 28, labels[i], S.fps_mode == i) && mouse_clicked(1)) {
                 S.fps_mode = i;
                 settings_save();
             }
-            bx += 138;
+            bx += 158;
         }
     }
-    y += 40;
-    if (button(x, y, 160, 28, S.vsync ? "VSync: ON" : "VSync: OFF", S.vsync) &&
+    if (button(x + 12, y + 72, 160, 28, S.vsync ? "VSync: ON" : "VSync: OFF", S.vsync) &&
         mouse_clicked(1)) {
         S.vsync = !S.vsync; settings_save();
     }
-    if (button(x + 170, y, 190, 28, S.linear_scale ? "Scaling: Linear" : "Scaling: Nearest",
+    if (button(x + 182, y + 72, 190, 28, S.linear_scale ? "Scaling: Linear" : "Scaling: Nearest",
                S.linear_scale) && mouse_clicked(1)) {
         S.linear_scale = !S.linear_scale; settings_save();
     }
-    if (button(x + 370, y, 170, 28, S.fullscreen ? "Fullscreen: ON" : "Fullscreen: OFF",
+    if (button(x + 382, y + 72, 170, 28, S.fullscreen ? "Fullscreen: ON" : "Fullscreen: OFF",
                S.fullscreen) && mouse_clicked(1)) {
         S.fullscreen = !S.fullscreen; settings_save();
     }
-    y += 44;
-    draw_text(x, y, "Tip: in game, Esc opens the presenter menu (scale / fullscreen / vsync).",
+    y += 140;
+    draw_text(x + 12, y, "Tip: in game, Esc opens the presenter menu (scale / fullscreen / vsync).",
               k_dim, g_font);
 }
 
 static void tab_controls(void)
 {
     int x = 16, y = 14, i;
-    draw_text(x, y, "Keyboard controls (pad 1)", k_fg, g_font_bold); y += 24;
+    draw_text(x, y, "Keyboard controls (pad 1)", k_fg, g_font_bold); y += 22;
     draw_text(x, y, "Click Bind, then press a key. Bind again adds another key (max 4).",
-              k_dim, g_font); y += 22;
-    for (i = 0; i < 24; i++) {
-        char binding[160];
-        const char *disp = g_key_override[i][0] ? g_key_override[i]
-                                               : k_default_keys[i];
-        snprintf(binding, sizeof binding, "%s%s", disp,
-                 g_key_override[i][0] ? "" : "  (default)");
-        draw_text(x, y + 3, k_controls[i], k_fg, g_font);
-        panel(x + 170, y, 240, 24, (SDL_Color){ 30, 33, 42, 255 });
-        draw_text(x + 176, y + 3, binding, k_dim, g_font);
-        if (button(x + 420, y, 70, 24, g_capture_key == i ? "press..." : "Bind",
-                   g_capture_key == i) && mouse_clicked(1)) {
-            g_capture_key = (g_capture_key == i) ? -1 : i;
+              k_dim, g_font); y += 20;
+    {
+        int row, col;
+        for (row = 0; row < 12; row++) {
+            for (col = 0; col < 2; col++) {
+                int ci = row + col * 12;
+                int cx = x + col * 512;
+                int cy = y + row * 26;
+                char binding[160];
+                const char *disp = g_key_override[ci][0] ? g_key_override[ci]
+                                                         : k_default_keys[ci];
+                snprintf(binding, sizeof binding, "%s%s", disp,
+                         g_key_override[ci][0] ? "" : " (default)");
+                draw_text_clipped(cx, cy + 3, k_controls[ci], k_fg, g_font, 118);
+                panel(cx + 122, cy, 196, 22, (SDL_Color){ 30, 33, 42, 255 });
+                draw_text_clipped(cx + 128, cy + 3, binding, k_dim, g_font, 186);
+                if (button(cx + 324, cy, 62, 22, g_capture_key == ci ? "press..." : "Bind",
+                           g_capture_key == ci) && mouse_clicked(1)) {
+                    g_capture_key = (g_capture_key == ci) ? -1 : ci;
+                }
+                if (button(cx + 392, cy, 54, 22, "Clear", 0) && mouse_clicked(1)) {
+                    g_key_override[ci][0] = 0;
+                    keymap_save();
+                }
+            }
         }
-        if (button(x + 496, y, 60, 24, "Clear", 0) && mouse_clicked(1)) {
-            g_key_override[i][0] = 0;
-            keymap_save();
-        }
-        y += 28;
-        if (y > 560)
-            break;
+        y += 12 * 26 + 6;
     }
     if (button(x, y + 4, 140, 28, "Reset all", 0) && mouse_clicked(1)) {
         memset(g_key_override, 0, sizeof g_key_override);
@@ -1176,7 +1238,7 @@ static void tab_pads(void)
                                                 : k_pad_defaults[i];
         draw_text(x, y + 3, k_pad_controls[i], k_fg, g_font);
         panel(x + 170, y, 240, 24, (SDL_Color){ 30, 33, 42, 255 });
-        draw_text(x + 176, y + 3, disp, k_dim, g_font);
+        draw_text_clipped(x + 176, y + 3, disp, k_dim, g_font, 230);
         if (button(x + 420, y, 70, 24, g_capture_pad == i ? "press..." : "Bind",
                    g_capture_pad == i) && mouse_clicked(1)) {
             g_capture_pad = (g_capture_pad == i) ? -1 : i;
@@ -1185,7 +1247,7 @@ static void tab_pads(void)
             g_pad_override[i][0] = 0;
             keymap_save();
         }
-        y += 28;
+        y += 24;
     }
     if (button(x, y + 4, 140, 28, "Reset all", 0) && mouse_clicked(1)) {
         memset(g_pad_override, 0, sizeof g_pad_override);
@@ -1243,7 +1305,7 @@ static void tab_mods(void)
 
 static void tab_saves(void)
 {
-    int x = 16, y = 14;
+    int x = 16, y = 96;
     char dir[1024];
     draw_text(x, y, "Save states & rewind", k_fg, g_font_bold); y += 26;
     draw_text(x, y, "In game:  F5 save state   F9 load state   F6 rewind step   F8 toggle rewind",
@@ -1430,7 +1492,10 @@ int main(int argc, char **argv)
 
     while (!quit) {
         int mx, my;
-        (void)mx; (void)my;
+        static int mouse_prev;
+        int mouse_now = (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LEFT) != 0;
+        g_mouse_released_edge = mouse_prev && !mouse_now;
+        mouse_prev = mouse_now;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT)
                 quit = 1;
@@ -1491,20 +1556,34 @@ int main(int argc, char **argv)
         if (g_extract_done == 1)
             set_pane_progress();
 
-        SDL_SetRenderDrawColor(g_ren, 18, 20, 26, 255);
-        SDL_RenderClear(g_ren);
+        {
+            int gy;
+            for (gy = 0; gy < 760; gy += 4) {
+                int t = gy * 100 / 760;
+                SDL_SetRenderDrawColor(g_ren,
+                    (Uint8)(26 - t * 12 / 100), (Uint8)(30 - t * 14 / 100),
+                    (Uint8)(44 - t * 18 / 100), 255);
+                SDL_Rect band = { 0, gy, 1040, 4 };
+                SDL_RenderFillRect(g_ren, &band);
+            }
+        }
+        /* header band */
+        panel(0, 0, 1040, 44, (SDL_Color){ 24, 28, 40, 255 });
+        panel(0, 44, 1040, 3, (SDL_Color){ 255, 204, 0, 255 });
+        draw_text(16, 10, "THE SIMPSONS: HIT & RUN", (SDL_Color){ 255, 204, 0, 255 }, g_font_bold);
+        draw_text(16, 28, "Recomp launcher", (SDL_Color){ 170, 178, 196, 255 }, g_font);
 
         /* tabs */
         {
             const char *tabs[] = { "Game", "Display", "Controls", "Pads", "Mods", "Saves" };
             int i, bx = 16;
             for (i = 0; i < 6; i++) {
-                if (button(bx, 8, 110, 30, tabs[i], g_tab == i) && mouse_clicked(1))
+                if (button(bx, 52, 110, 30, tabs[i], g_tab == i) && mouse_clicked(1))
                     g_tab = i;
                 bx += 118;
             }
         }
-        panel(16, 44, 1008, 2, (SDL_Color){ 70, 78, 96, 255 });
+        panel(16, 86, 1008, 2, (SDL_Color){ 70, 78, 96, 255 });
 
         switch (g_tab) {
         case 0: { int dummy = 0; tab_game(&dummy); } break;
@@ -1515,7 +1594,7 @@ int main(int argc, char **argv)
         case 5: tab_saves(); break;
         }
 
-        log_pane(16, 760 - 168, 1008);
+        log_pane(16, 600, 1008);
         SDL_RenderPresent(g_ren);
         SDL_Delay(16);
     }
