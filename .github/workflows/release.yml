@@ -79,7 +79,6 @@ jobs:
           done
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
-          codesign --force --deep --sign - "$APP"
           # Audit: no absolute brew refs may remain, and every
           # @executable_path/../Frameworks reference must exist.
           if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^/opt/homebrew/'; then
@@ -129,6 +128,8 @@ jobs:
           PYEOF
           iconutil -c icns -o "$APP/Contents/Resources/HitAndRunRecomp.icns" icon.iconset 2>/dev/null || true
           cp -R xboxrecomp dist/Sources-xboxrecomp-notes.txt 2>/dev/null || true
+          # Sign last: needs Info.plist in place to seal the bundle.
+          codesign --force --deep --sign - "$APP"
           ls -la dist "$APP/Contents" "$APP/Contents/MacOS"
       - name: Package zip
         run: |
