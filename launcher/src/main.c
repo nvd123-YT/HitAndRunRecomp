@@ -500,6 +500,9 @@ static int find_game_bin(char *out, size_t n)
         "\\simpsons_hit_and_run_recomp.exe", "\\HitAndRunRecomp.exe",
 #else
         "/simpsons_hit_and_run_recomp",
+        /* SDL_GetBasePath() is Contents/Resources inside a .app
+         * bundle; the game binary lives in Contents/MacOS. */
+        "/../MacOS/simpsons_hit_and_run_recomp",
 #endif
         NULL
     };
@@ -512,6 +515,9 @@ static int find_game_bin(char *out, size_t n)
     }
     for (i = 0; names[i]; i++) {
         snprintf(cand, sizeof cand, "%s%s", g_base, names[i]);
+        if (getenv("RECOMP_LAUNCHER_DEBUG"))
+            fprintf(stderr, "[find_game_bin] g_base='%s' cand='%s' stat=%d\n",
+                    g_base, cand, stat(cand, &st));
         if (stat(cand, &st) == 0) { snprintf(out, n, "%s", cand); return 1; }
     }
     /* Built on demand into the pref dir. */
