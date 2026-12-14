@@ -1442,11 +1442,87 @@ static void refresh_pad(void)
     }
 }
 
+/* RecompLauncher setup step: --prepare --game=<iso|folder> --data=<dir>.
+ * Extracts a disc image into <data>/extracted (the normal extraction
+ * cache, so the game then launches from there), or verifies a folder.
+ * Prints `progress <0..1> <text>` lines; no window is opened. */
+static void prepare_progress(const char *what, long done, long total, void *ud)
+{
+    (void)ud;
+    printf("progress %.2f %s\n", total > 0 ? (double)done / (double)total : 0.0,
+           what ? what : "");
+    fflush(stdout);
+}
+
+static int hr_prepare(const char *game, const char *data)
+{
+    char outdir[1024], probe[1024], err[256] = { 0 };
+
+    if (!game || !data) {
+        fprintf(stderr, "prepare needs --game=<iso or folder> and --data=<dir>\n");
+        return 2;
+    }
+    printf("progress 0.05 Checking your copy\n");
+    fflush(stdout);
+    mkdir_p(data);
+    if (is_disc_image(game)) {
+        join_path(outdir, sizeof outdir, data, "extracted");
+        printf("progress 0.10 Extracting disc image\n");
+        fflush(stdout);
+        if (hr_xiso_extract(game, outdir, prepare_progress, NULL,
+                            err, sizeof err) != 0) {
+            if (!hr_xiso_is_xbox_disc(game))
+                printf("wrong-input game That is not an Xbox disc image. "
+                       "Choose your Hit & Run disc (.iso/.xiso.iso) or the extracted folder.\n");
+            else
+                fprintf(stderr, "Extraction failed: %s\n", err);
+            fflush(stdout);
+            return 1;
+        }
+        join_path(probe, sizeof probe, outdir, "default.xbe");
+        if (!file_exists(probe)) {
+            fprintf(stderr, "Extraction finished but default.xbe is missing.\n");
+            return 1;
+        }
+    } else {
+        join_path(probe, sizeof probe, game, "default.xbe");
+        if (!file_exists(probe)) {
+            printf("wrong-input game That folder has no default.xbe. "
+                   "Choose your Hit & Run disc image or the extracted game folder.\n");
+            fflush(stdout);
+            return 1;
+        }
+        /* Folder input plays in place (settings.ini game_path, written
+         * by the launcher from recomplauncher.json config). */
+    }
+    printf("progress 1 Ready\n");
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     SDL_Event ev;
     int quit = 0;
-    (void)argc; (void)argv;
+
+    {
+        const char *game = NULL, *data = NULL;
+        int prepare = 0, i;
+        for (i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "--prepare"))
+                prepare = 1;
+            else if (!strncmp(argv[i], "--game=", 7))
+                game = argv[i] + 7;
+            else if (!strcmp(argv[i], "--game") && i + 1 < argc)
+                game = argv[++i];
+            else if (!strncmp(argv[i], "--data=", 7))
+                data = argv[i] + 7;
+            else if (!strcmp(argv[i], "--data") && i + 1 < argc)
+                data = argv[++i];
+        }
+        if (prepare)
+            return hr_prepare(game, data);
+    }
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         fprintf(stderr, "SDL init failed: %s\n", SDL_GetError());
@@ -1496,6 +1572,20 @@ int main(int argc, char **argv)
         SDL_free(pref);
     }
     {
+        /* RecompLauncher gives its {data} folder: saves, settings,
+         * extraction cache and logs then live there (moved/backed up
+         * with the game) instead of the SDL pref path. */
+        const char *rd = getenv("RECOMPLAUNCHER_DATA");
+        if (rd && *rd) {
+            size_t len;
+            snprintf(g_pref, sizeof g_pref, "%s", rd);
+            len = strlen(g_pref);
+            if (len && g_pref[len - 1] != '/')
+                strncat(g_pref, "/", sizeof g_pref - strlen(g_pref) - 1);
+            mkdir_p(g_pref);
+        }
+    }
+    {
         const char *base = SDL_GetBasePath();
         snprintf(g_base, sizeof g_base, "%s", base ? base : "./");
         /* strip trailing slash for join_path consistency */
@@ -1506,6 +1596,12 @@ int main(int argc, char **argv)
     g_log_lock = SDL_CreateMutex();
     settings_load();
     keymap_load();
+    /* Started by RecompLauncher: skip the picker window and play
+     * straight away when the game is already set up. */
+    if (getenv("RECOMPLAUNCHER") && extracted_game_dir()) {
+        launch_game();
+        return 0;
+    }
     snprintf(g_winw_text, sizeof g_winw_text, "%d", S.win_w);
     snprintf(g_winh_text, sizeof g_winh_text, "%d", S.win_h);
     log_line("Hit & Run Recomp launcher ready.");

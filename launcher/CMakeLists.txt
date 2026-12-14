@@ -31,5 +31,6 @@ endif()
 
 if(WIN32)
     set_target_properties(hr_launcher PROPERTIES
-        OUTPUT_NAME "HitAndRunRecompLauncher")
+        OUTPUT_NAME "HitAndRunRecompLauncher"
+        WIN32_EXECUTABLE TRUE)
 endif()

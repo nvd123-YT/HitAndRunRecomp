@@ -39,34 +39,70 @@ jobs:
           cmake --build build-launcher --parallel 4
       - name: Smoke test (game binary starts)
         run: ./build/simpsons_hit_and_run_recomp --help 2>&1 | head -5 || true
-      - name: Stage bundle
+      - name: Stage app bundle
         run: |
           set -e
-          mkdir -p dist/lib
-          cp build/simpsons_hit_and_run_recomp dist/
-          cp build-launcher/hr_launcher dist/HitAndRunRecompLauncher
+          APP=dist/HitAndRunRecomp.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+          cp build/simpsons_hit_and_run_recomp "$APP/Contents/MacOS/"
+          cp build-launcher/hr_launcher "$APP/Contents/MacOS/HitAndRunRecompLauncher"
+          cp packaging/recomplauncher.json "$APP/Contents/Resources/"
+          cp packaging/recomplauncher.json dist/
           for lib in SDL2 SDL2_ttf freetype; do
             src=$(find /opt/homebrew/lib -name "lib${lib}*.dylib" | head -1)
             if [ -n "$src" ]; then
               base=$(basename "$src")
-              cp "$src" "dist/lib/$base"
-              install_name_tool -id "@loader_path/lib/$base" "dist/lib/$base" || true
-              install_name_tool -change "$src" "@loader_path/lib/$base" dist/simpsons_hit_and_run_recomp || true
-              install_name_tool -change "$src" "@loader_path/lib/$base" dist/HitAndRunRecompLauncher || true
+              cp "$src" "$APP/Contents/Frameworks/$base"
+              install_name_tool -id "@executable_path/../Frameworks/$base" "$APP/Contents/Frameworks/$base" || true
+              install_name_tool -change "$src" "@executable_path/../Frameworks/$base" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
+              install_name_tool -change "$src" "@executable_path/../Frameworks/$base" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
             fi
           done
-          install_name_tool -add_rpath "@loader_path/lib" dist/simpsons_hit_and_run_recomp || true
-          install_name_tool -add_rpath "@loader_path/lib" dist/HitAndRunRecompLauncher || true
+          install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
+          install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
+          VER="${GITHUB_REF_NAME#v}"
+          case "$VER" in ""|main|master) VER="1.0.0";; esac
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Hit &amp; Run Recomp</string>
+            <key>CFBundleDisplayName</key><string>Hit &amp; Run Recomp</string>
+            <key>CFBundleExecutable</key><string>HitAndRunRecompLauncher</string>
+            <key>CFBundleIdentifier</key><string>com.hitandrunrecomp.launcher</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VER</string>
+            <key>CFBundleVersion</key><string>$VER</string>
+            <key>CFBundleIconFile</key><string>HitAndRunRecomp</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          python3 - <<'PYEOF' || true
+          import zlib, struct, os
+          def chunk(t,d):
+              c=t+d
+              return struct.pack('>I',len(d))+c+struct.pack('>I',zlib.crc32(c)&0xffffffff)
+          w=h=512
+          raw=b''.join(b'\x00'+bytes((30,40,80,255))*w for _ in range(h))
+          png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+          os.makedirs('icon.iconset', exist_ok=True)
+          open('icon.iconset/icon_512x512.png','wb').write(png)
+          open('icon.iconset/icon_512x512@2x.png','wb').write(png)
+          PYEOF
+          iconutil -c icns -o "$APP/Contents/Resources/HitAndRunRecomp.icns" icon.iconset 2>/dev/null || true
           cp -R xboxrecomp dist/Sources-xboxrecomp-notes.txt 2>/dev/null || true
-          ls -la dist dist/lib
-      - name: Package dmg
+          ls -la dist "$APP/Contents" "$APP/Contents/MacOS"
+      - name: Package zip
         run: |
-          hdiutil create -volname HitAndRunRecomp -srcfolder dist \
-            -ov HitAndRunRecomp-macOS-arm64.dmg
+          cd dist && zip -r ../HitAndRunRecomp-macos-arm64.zip \
+            HitAndRunRecomp.app recomplauncher.json Sources-xboxrecomp-notes.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: HitAndRunRecomp-macOS-arm64
-          path: HitAndRunRecomp-macOS-arm64.dmg
+          name: HitAndRunRecomp-macos-arm64
+          path: HitAndRunRecomp-macos-arm64.zip
 
   windows:
     runs-on: windows-latest
@@ -113,6 +149,7 @@ jobs:
           mkdir -p dist
           cp build/simpsons_hit_and_run_recomp.exe dist/
           cp build-launcher/HitAndRunRecompLauncher.exe dist/
+          cp packaging/recomplauncher.json dist/
           for dll in SDL2.dll SDL2_ttf.dll freetype.dll; do
             cp "C:/vcpkg/installed/x64-windows/bin/$dll" dist/ || true
           done
@@ -149,6 +186,8 @@ jobs:
           mkdir -p AppDir/usr/bin AppDir/usr/lib
           cp build/simpsons_hit_and_run_recomp AppDir/usr/bin/
           cp build-launcher/hr_launcher AppDir/usr/bin/HitAndRunRecompLauncher
+          cp packaging/recomplauncher.json AppDir/usr/bin/
+          cp packaging/recomplauncher.json AppDir/
           cp /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so* AppDir/usr/lib/ 2>/dev/null || \
             cp "$(ldconfig -p | awk '/libSDL2-2.0.so/{print $4; exit}')" AppDir/usr/lib/
           cp "$(ldconfig -p | awk '/libSDL2_ttf-2.0.so/{print $4; exit}')" AppDir/usr/lib/ 2>/dev/null || true
@@ -177,11 +216,15 @@ jobs:
           chmod +x AppDir/AppRun
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /tmp/appimagetool
           chmod +x /tmp/appimagetool
-          APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x64.AppImage
+          cp -r AppDir HitAndRunRecomp-Linux-x64
+          tar -czf HitAndRunRecomp-Linux-x64.tar.gz HitAndRunRecomp-Linux-x64
       - uses: actions/upload-artifact@v4
         with:
-          name: HitAndRunRecomp-Linux-x86_64
-          path: HitAndRunRecomp-Linux-x86_64.AppImage
+          name: HitAndRunRecomp-Linux-x64
+          path: |
+            HitAndRunRecomp-Linux-x64.AppImage
+            HitAndRunRecomp-Linux-x64.tar.gz
 
   version:
     # Compute the release version once: explicit dispatch input, else the
@@ -239,8 +282,8 @@ jobs:
           name: ${{ needs.version.outputs.tag }}
           generate_release_notes: true
           files: |
-            artifacts/**/*.dmg
             artifacts/**/*.zip
             artifacts/**/*.AppImage
+            artifacts/**/*.tar.gz
             HitAndRunRecomp-Sources.tar.gz
             SHA256SUMS.txt

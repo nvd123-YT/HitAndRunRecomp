@@ -59,6 +59,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 if(WIN32)
+    # GUI subsystem: double-clicking the exe must not open a console.
+    set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(${PROJECT_NAME} PRIVATE
         d3d11
         dxgi

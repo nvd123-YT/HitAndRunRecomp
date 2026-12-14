@@ -1,0 +1,113 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "nvd123-YT/HitAndRunRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Hit & Run disc image (.iso/.xiso.iso) or extracted folder (with default.xbe).",
+      "formats": [
+        { "type": "file", "extensions": ["iso"] },
+        { "type": "folder" }
+      ],
+      "check": { "file": "default.xbe" }
+    }
+  ],
+  "prepare": {
+    "program": ["HitAndRunRecomp.app", "HitAndRunRecompLauncher.exe", "HitAndRunRecomp-Linux-x64.AppImage"],
+    "args": ["--prepare", "--game={input:game}", "--data={data}"],
+    "label": "Extracting your disc",
+    "done": ["{data}/extracted/default.xbe"]
+  },
+  "start": {
+    "program": ["HitAndRunRecomp.app", "HitAndRunRecompLauncher.exe", "HitAndRunRecomp-Linux-x64.AppImage"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": "{data}/settings.ini",
+      "game_path": "game_path",
+      "new": {
+        "win_w": "1280",
+        "win_h": "720",
+        "render_scale": "1",
+        "fps_mode": "0",
+        "vsync": "1",
+        "linear_scale": "0",
+        "fullscreen": "0",
+        "rewind": "0",
+        "persp_uv": "1"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "win_size",
+      "label": "Window size",
+      "choices": [
+        { "label": "1280x720", "set": { "win_w": "1280", "win_h": "720" } },
+        { "label": "1920x1080", "set": { "win_w": "1920", "win_h": "1080" } },
+        { "label": "2560x1440", "set": { "win_w": "2560", "win_h": "1440" } },
+        { "label": "3840x2160", "set": { "win_w": "3840", "win_h": "2160" } }
+      ],
+      "defaults": { "win_w": "1280", "win_h": "720" }
+    },
+    {
+      "id": "render_scale",
+      "label": "Render scale",
+      "help": "Internal resolution multiplier. Higher is sharper and slower.",
+      "slider": { "key": "render_scale", "min": 0.5, "max": 4, "step": 0.25, "format": "%g" },
+      "defaults": { "render_scale": "1" }
+    },
+    {
+      "id": "fps_mode",
+      "label": "Frame rate",
+      "choices": [
+        { "label": "60 (console)", "set": { "fps_mode": "0" } },
+        { "label": "30", "set": { "fps_mode": "1" } },
+        { "label": "Unlocked", "set": { "fps_mode": "2" } }
+      ],
+      "defaults": { "fps_mode": "0" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "choices": [
+        { "label": "On", "set": { "vsync": "1" } },
+        { "label": "Off", "set": { "vsync": "0" } }
+      ],
+      "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "linear_scale",
+      "label": "Linear scaling",
+      "choices": [
+        { "label": "On", "set": { "linear_scale": "1" } },
+        { "label": "Off", "set": { "linear_scale": "0" } }
+      ],
+      "defaults": { "linear_scale": "0" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "choices": [
+        { "label": "On", "set": { "fullscreen": "1" } },
+        { "label": "Off", "set": { "fullscreen": "0" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "persp_uv",
+      "label": "Perspective-correct texturing",
+      "help": "Off reproduces the original affine look.",
+      "choices": [
+        { "label": "On", "set": { "persp_uv": "1" } },
+        { "label": "Off", "set": { "persp_uv": "0" } }
+      ],
+      "defaults": { "persp_uv": "1" }
+    }
+  ],
+  "saves": ["{data}/save", "{data}/savestates", "{data}/settings.ini", "{data}/keymap.txt", "{data}/padmap.txt"],
+  "folders": { "logs": "{data}/logs" }
+}
