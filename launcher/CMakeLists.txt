@@ -33,4 +33,11 @@ if(WIN32)
     set_target_properties(hr_launcher PROPERTIES
         OUTPUT_NAME "HitAndRunRecompLauncher"
         WIN32_EXECUTABLE TRUE)
+    # GUI subsystem needs a WinMain entry: SDL2main provides it and
+    # forwards to main() (SDL_MAIN_HANDLED is defined in main.c).
+    if(TARGET SDL2::SDL2main)
+        target_link_libraries(hr_launcher PRIVATE SDL2::SDL2main)
+    else()
+        target_link_libraries(hr_launcher PRIVATE SDL2main)
+    endif()
 endif()
