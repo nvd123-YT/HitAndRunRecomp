@@ -1500,7 +1500,13 @@ static int hr_prepare(const char *game, const char *data)
     return 0;
 }
 
+/* Windows GUI subsystem: SDL2main's WinMain calls SDL_main.
+ * Everywhere else the entry point is plain main. */
+#if defined(_WIN32)
+int SDL_main(int argc, char **argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
     SDL_Event ev;
     int quit = 0;
