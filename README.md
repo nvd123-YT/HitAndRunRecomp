@@ -3,8 +3,12 @@
 An experimental static recompilation of the Xbox release of **The Simpsons: Hit & Run**,
 built on the [xboxrecomp](../xboxrecomp) toolkit.
 
-> **Status: in development.** The game boots and reaches engine/audio initialisation
-> but is **not yet playable**. Do not expect a working release yet.
+> **Status: PLAYABLE.** Boots to the title screen and plays through gameplay
+> (on foot and driving), with saves, save states/rewind, mods, and remappable
+> keyboard/controller. Grab a release build from GitHub Releases — you will
+> need your own copy of the disc (.iso/.xiso.iso or an extracted folder);
+> no game files are bundled. A minor, occasional flicker on some surfaces
+> is still being investigated.
 
 ## What this is
 
@@ -18,7 +22,7 @@ No Xbox emulator is used at runtime; each guest function becomes a native functi
 | `src/main.c` | Windows entry point (XBE load, window, crash reporting) |
 | `src/main_posix.c` | macOS/Linux entry point |
 | `src/recomp_manual.c` | Hand-written overrides and indirect-call diagnostics |
-| `src/recomp/gen/` | **Generated** recompiled code (not committed) |
+| `src/recomp/gen/` | **Generated** recompiled code (committed, so clones build without the analysis pipeline) |
 | `config/runtime_seeds.json` | Runtime seeds used by the recompiler |
 | `CMakeLists.txt` | Native build |
 
