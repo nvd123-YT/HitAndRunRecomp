@@ -5,6 +5,17 @@ project(simpsons_hit_and_run_recomp C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# No FMA contraction: the executor's transform/clip/interpreter math
+# must round like the NV2A's separate mul/add operations. Contracted
+# FMA (newer clangs at -O3) changed rounding in the vertex pipeline
+# enough to smear ground textures at grazing angles in CI builds
+# while local builds stayed clean.
+if(MSVC)
+    add_compile_options(/fp:strict)
+elseif(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # Toolkit location: a sibling checkout (../xboxrecomp) in developer trees,
 # else the vendored submodule (./xboxrecomp, fork nvd123-YT/xboxrecomp).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../xboxrecomp/CMakeLists.txt")

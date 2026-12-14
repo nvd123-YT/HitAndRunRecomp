@@ -155,7 +155,7 @@ static void settings_defaults(void)
     S.render_scale = 1.0f;
     S.fps_mode = 0;
     S.vsync = 1;
-    S.linear_scale = 0;
+    S.linear_scale = 1;   /* linear upscale: nearest streaks ground textures at grazing angles */
     S.fullscreen = 0;
     S.rewind = 0;
     S.persp_uv = 1;

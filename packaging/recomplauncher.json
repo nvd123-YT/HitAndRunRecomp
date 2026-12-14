@@ -34,7 +34,7 @@
         "render_scale": "1",
         "fps_mode": "0",
         "vsync": "1",
-        "linear_scale": "0",
+        "linear_scale": "1",
         "fullscreen": "0",
         "rewind": "0",
         "persp_uv": "1"
@@ -86,7 +86,7 @@
         { "label": "On", "set": { "linear_scale": "1" } },
         { "label": "Off", "set": { "linear_scale": "0" } }
       ],
-      "defaults": { "linear_scale": "0" }
+      "defaults": { "linear_scale": "1" }
     },
     {
       "id": "fullscreen",
