@@ -74,6 +74,11 @@ jobs:
           for cand in /opt/homebrew/lib/libSDL3.0.dylib /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib; do
             if [ -f "$cand" ]; then cp -L "$cand" "$APP/Contents/Frameworks/"; break; fi
           done
+          # sdl2-compat dlopen()s the UNVERSIONED name libSDL3.dylib;
+          # libSDL3.0.dylib alone is not found ("failed to load sdl3").
+          if [ -f "$APP/Contents/Frameworks/libSDL3.0.dylib" ] && [ ! -f "$APP/Contents/Frameworks/libSDL3.dylib" ]; then
+            cp "$APP/Contents/Frameworks/libSDL3.0.dylib" "$APP/Contents/Frameworks/libSDL3.dylib"
+          fi
           # Rewrite every recorded brew path to the bundle Frameworks.
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
             [ -f "$f" ] || continue
@@ -142,6 +147,9 @@ jobs:
           cp -R xboxrecomp dist/Sources-xboxrecomp-notes.txt 2>/dev/null || true
           # Sign last: needs Info.plist in place to seal the bundle.
           codesign --force --deep --sign - "$APP"
+          # Brew libraries copy in read-only; users must be able to
+          # clear quarantine (xattr -cr) and modify the bundle.
+          chmod -R u+w "$APP"
           ls -la dist "$APP/Contents" "$APP/Contents/MacOS"
       - name: Package zip
         run: |
