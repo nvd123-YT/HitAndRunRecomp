@@ -59,6 +59,14 @@ jobs:
                 base=$(basename "$dep")
                 [ -f "$APP/Contents/Frameworks/$base" ] || cp -L "$dep" "$APP/Contents/Frameworks/$base"
               done
+              # @rpath deps (e.g. libbrotlidec -> libbrotlicommon) never
+              # show an absolute brew path; collect them by basename.
+              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^@rpath/' | sed 's|@rpath/||' | while read -r base; do
+                if [ ! -f "$APP/Contents/Frameworks/$base" ]; then
+                  src=$(find /opt/homebrew/lib /opt/homebrew/opt/*/lib -maxdepth 1 -name "$base" 2>/dev/null | head -1)
+                  [ -n "$src" ] && cp -L "$src" "$APP/Contents/Frameworks/$base" || true
+                fi
+              done
             done
           done
           # SDL2 from brew is sdl2-compat: it dlopen()s libSDL3 at
@@ -79,6 +87,10 @@ jobs:
           done
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
+          for lib in "$APP/Contents/Frameworks/"*; do
+            [ -f "$lib" ] || continue
+            install_name_tool -add_rpath "@executable_path/../Frameworks" "$lib" || true
+          done
           # Audit: no absolute brew refs may remain, and every
           # @executable_path/../Frameworks reference must exist.
           if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^/opt/homebrew/'; then
@@ -86,8 +98,8 @@ jobs:
           fi
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
             [ -f "$f" ] || continue
-            for dep in $(otool -L "$f" 2>/dev/null | awk '{print $1}' | grep '@executable_path/../Frameworks/'); do
-              rel=${dep##*/Frameworks/}
+            for dep in $(otool -L "$f" 2>/dev/null | awk '{print $1}' | grep -E '^(@executable_path/../Frameworks/|@rpath/)'); do
+              rel=${dep##*/}
               if [ ! -f "$APP/Contents/Frameworks/$rel" ]; then
                 echo "ERROR: missing bundled library $rel referenced by $f"; exit 1
               fi
