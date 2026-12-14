@@ -48,18 +48,53 @@ jobs:
           cp build-launcher/hr_launcher "$APP/Contents/MacOS/HitAndRunRecompLauncher"
           cp packaging/recomplauncher.json "$APP/Contents/Resources/"
           cp packaging/recomplauncher.json dist/
-          for lib in SDL2 SDL2_ttf freetype; do
-            src=$(find /opt/homebrew/lib -name "lib${lib}*.dylib" | head -1)
-            if [ -n "$src" ]; then
-              base=$(basename "$src")
-              cp "$src" "$APP/Contents/Frameworks/$base"
-              install_name_tool -id "@executable_path/../Frameworks/$base" "$APP/Contents/Frameworks/$base" || true
-              install_name_tool -change "$src" "@executable_path/../Frameworks/$base" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
-              install_name_tool -change "$src" "@executable_path/../Frameworks/$base" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
-            fi
+          # Dependency closure: copy every /opt/homebrew library the
+          # binaries (transitively) reference, BY RECORDED INSTALL NAME
+          # (a name-based find loop misses libcrypto/libepoxy/libSDL3
+          # and mismatches versioned names -> dyld failures on launch).
+          for pass in 1 2 3 4; do
+            for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
+              [ -f "$f" ] || continue
+              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^/opt/homebrew/' | while read -r dep; do
+                base=$(basename "$dep")
+                [ -f "$APP/Contents/Frameworks/$base" ] || cp -L "$dep" "$APP/Contents/Frameworks/$base"
+              done
+            done
+          done
+          # SDL2 from brew is sdl2-compat: it dlopen()s libSDL3 at
+          # runtime, which never appears in otool -L. Copy it too.
+          for cand in /opt/homebrew/lib/libSDL3.0.dylib /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib; do
+            if [ -f "$cand" ]; then cp -L "$cand" "$APP/Contents/Frameworks/"; break; fi
+          done
+          # Rewrite every recorded brew path to the bundle Frameworks.
+          for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
+            [ -f "$f" ] || continue
+            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^/opt/homebrew/' | while read -r dep; do
+              install_name_tool -change "$dep" "@executable_path/../Frameworks/$(basename "$dep")" "$f" || true
+            done
+          done
+          for lib in "$APP/Contents/Frameworks/"*; do
+            [ -f "$lib" ] || continue
+            install_name_tool -id "@executable_path/../Frameworks/$(basename "$lib")" "$lib" || true
           done
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/simpsons_hit_and_run_recomp" || true
           install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/HitAndRunRecompLauncher" || true
+          codesign --force --deep --sign - "$APP"
+          # Audit: no absolute brew refs may remain, and every
+          # @executable_path/../Frameworks reference must exist.
+          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^/opt/homebrew/'; then
+            echo "ERROR: absolute homebrew library refs remain"; exit 1
+          fi
+          for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
+            [ -f "$f" ] || continue
+            for dep in $(otool -L "$f" 2>/dev/null | awk '{print $1}' | grep '@executable_path/../Frameworks/'); do
+              rel=${dep##*/Frameworks/}
+              if [ ! -f "$APP/Contents/Frameworks/$rel" ]; then
+                echo "ERROR: missing bundled library $rel referenced by $f"; exit 1
+              fi
+            done
+          done
+          echo "bundle library audit passed"
           VER="${GITHUB_REF_NAME#v}"
           case "$VER" in ""|main|master) VER="1.0.0";; esac
           cat > "$APP/Contents/Info.plist" <<EOF
@@ -153,6 +188,11 @@ jobs:
           for dll in SDL2.dll SDL2_ttf.dll freetype.dll; do
             cp "C:/vcpkg/installed/x64-windows/bin/$dll" dist/ || true
           done
+          # MSVC runtime: portable zip must run without a redist install.
+          for dll in vcruntime140.dll msvcp140.dll; do
+            cp "C:/Windows/System32/$dll" dist/ || \
+              cp "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC/"*/x64/$dll dist/ 2>/dev/null || true
+          done
           ls -la dist
           cd dist && zip -r ../HitAndRunRecomp-Windows-x64.zip . || python -c \
             "import shutil; shutil.make_archive('../HitAndRunRecomp-Windows-x64','zip','.')"
@@ -217,6 +257,9 @@ jobs:
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /tmp/appimagetool
           chmod +x /tmp/appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x64.AppImage
+          if ldd AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher 2>/dev/null | grep -q "not found"; then
+            echo "ERROR: unresolved libraries in AppDir"; exit 1
+          fi
           cp -r AppDir HitAndRunRecomp-Linux-x64
           tar -czf HitAndRunRecomp-Linux-x64.tar.gz HitAndRunRecomp-Linux-x64
       - uses: actions/upload-artifact@v4
