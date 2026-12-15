@@ -243,6 +243,10 @@
     "{data}/padmap.txt"
   ],
   "folders": {
-    "logs": "{data}/logs"
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
   }
 }

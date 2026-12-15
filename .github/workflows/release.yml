@@ -1,6 +1,6 @@
 name: Build & Release
 
-# Push/PR: build everything, upload artifacts.
+# Push/PR: build everything, upload artifacts. Main commits prefixed 'release:' also publish an auto-incremented release.
 # Tag v*: also package (.dmg / portable .zip / .AppImage + sources tarball),
 # checksum them, and publish a GitHub Release.
 on:
@@ -293,7 +293,7 @@ jobs:
   version:
     # Compute the release version once: explicit dispatch input, else the
     # pushed tag, else bump the latest v* tag's patch, else date+sha.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:'))
     runs-on: ubuntu-22.04
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
@@ -318,7 +318,7 @@ jobs:
           fi
 
   release:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:'))
     needs: [version, macos, windows, linux]
     runs-on: ubuntu-22.04
     steps:
