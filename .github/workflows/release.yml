@@ -328,10 +328,19 @@ jobs:
           if not any(name.startswith("libSDL2_ttf") for name in os.listdir("AppDir/usr/lib")):
               raise SystemExit("SDL2_ttf was not bundled; refusing incomplete AppImage")
           PYEOF
-          for f in AppDir/usr/bin/*; do
+          # Only patch ELF executables. AppDir/usr/bin also contains
+          # recomplauncher.json, which is data and must never be passed to patchelf.
+          for f in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
+            file "$f" | grep -q 'ELF .*executable' || { echo "Expected ELF executable: $f"; file "$f"; exit 1; }
             patchelf --set-rpath '$ORIGIN/../lib' "$f"
           done
-          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} +
+          # Some .so* files can be linker scripts or non-ELF metadata.
+          # Restrict patchelf to actual ELF shared objects.
+          while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q '^ELF '; then
+              patchelf --set-rpath '$ORIGIN' "$f"
+            fi
+          done < <(find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -print0)
           # Re-resolve after relocation; fail if any bundled dependency is missing.
           for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
             if ldd "$exe" | grep -q 'not found'; then
