@@ -77,6 +77,12 @@ extern RECOMP_TLS RecompXmm g_xmm0, g_xmm1, g_xmm2, g_xmm3;
 extern RECOMP_TLS RecompXmm g_xmm4, g_xmm5, g_xmm6, g_xmm7;
 extern ptrdiff_t g_xbox_mem_offset;
 
+/* Keep the Windows guest-main thread registered just like the POSIX entry
+ * point. The kernel thread wrapper already registers worker threads; omitting
+ * the main thread leaves its TLS/guest-thread bookkeeping inconsistent. */
+extern void xbox_EmuRegisterThread(const char *role);
+extern void xbox_EmuUnregisterThread(void);
+
 /* ── XBE Constants ─────────────────────────────────────────── */
 
 /*
@@ -466,7 +472,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     printf("\nStarting game...\n");
     fflush(stdout);
 
+    xbox_EmuRegisterThread("guest-main");
     xbe_entry_point();
+    xbox_EmuUnregisterThread();
 
     printf("\nGame returned. Cleaning up...\n");
 
