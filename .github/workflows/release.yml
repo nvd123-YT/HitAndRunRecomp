@@ -179,7 +179,7 @@ jobs:
         shell: pwsh
         run: |
           $vc = if (Test-Path "C:\vcpkg\vcpkg.exe") { "C:\vcpkg\vcpkg.exe" } else { "vcpkg" }
-          & $vc install sdl2 sdl2-ttf freetype --triplet x64-windows
+          & $vc install sdl2 sdl2-ttf freetype zlib bzip2 libpng --triplet x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg dependency installation failed" }
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -236,6 +236,7 @@ jobs:
           Copy-Item build/simpsons_hit_and_run_recomp.exe dist/
           Copy-Item build-launcher/HitAndRunRecompLauncher.exe dist/
           Copy-Item packaging/recomplauncher.json dist/
+          Copy-Item README.md dist/README.txt
 
           # Stage every vcpkg runtime DLL so transitive SDL2_ttf dependencies
           # (FreeType, HarfBuzz, PNG, Brotli, zlib, etc.) are not omitted.
@@ -278,17 +279,32 @@ jobs:
             if (!(Test-Path (Join-Path dist $required))) { throw "Required DLL missing: $required" }
           }
 
-          # Fail packaging if either executable imports a non-system DLL that
-          # is not actually present beside it in the portable distribution.
+          # Explicitly verify the commonly omitted codec/compression DLLs.
+          # vcpkg's x64-windows triplet uses these runtime names.
+          $runtimeCandidates = @(
+            @("zlib1.dll", "zlib.dll", "libz.dll"),
+            @("bz2.dll", "bzip2.dll"),
+            @("libpng16.dll", "libpng.dll")
+          )
+          foreach ($family in $runtimeCandidates) {
+            if (!(($family | Where-Object { Test-Path (Join-Path dist $_) }).Count)) {
+              throw "Missing runtime dependency family: $($family -join ' / '). Check vcpkg bin staging."
+            }
+          }
+
+          # Audit direct imports of both executables AND every staged DLL.
+          # This catches missing transitive dependencies before a ZIP is published.
           $systemDlls = @("KERNEL32.dll","USER32.dll","GDI32.dll","ADVAPI32.dll","SHELL32.dll","OLE32.dll","OLEAUT32.dll","COMDLG32.dll","WINMM.dll","WS2_32.dll","VERSION.dll","SETUPAPI.dll","CRYPT32.dll","BCRYPT.dll","D3D11.dll","DXGI.dll","DXGUID.dll","DBGHELP.dll","UCRTBASE.dll","api-ms-win-crt-runtime-l1-1-0.dll","api-ms-win-crt-heap-l1-1-0.dll","api-ms-win-crt-stdio-l1-1-0.dll","api-ms-win-crt-string-l1-1-0.dll")
-          foreach ($exe in @("dist/simpsons_hit_and_run_recomp.exe", "dist/HitAndRunRecompLauncher.exe")) {
-            $imports = (& dumpbin /nologo /dependents $exe) |
+          $auditFiles = @(Get-ChildItem dist -File | Where-Object { $_.Extension -in @(".exe", ".dll") })
+          foreach ($binary in $auditFiles) {
+            $imports = (& dumpbin /nologo /dependents $binary.FullName) |
               ForEach-Object { if ($_ -match "^\s+([A-Za-z0-9_.-]+\.dll)\s*$") { $Matches[1] } }
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin dependency audit failed for $($binary.Name)" }
             foreach ($dll in $imports) {
               $isWindowsApiSet = $dll -match "^(api-ms-win-|ext-ms-win-)"
               $isWindowsSystemDll = Test-Path (Join-Path "$env:WINDIR/System32" $dll)
               if (!$isWindowsApiSet -and !$isWindowsSystemDll -and !(Test-Path (Join-Path dist $dll))) {
-                throw "Unbundled dependency $dll imported by $exe"
+                throw "Unbundled dependency $dll imported by $($binary.Name)"
               }
             }
           }
