@@ -2,6 +2,7 @@ name: Build & Release
 
 # Push/PR: build everything, upload artifacts. Main commits prefixed 'release:' also publish an auto-incremented release.
 # Example: commit with message `release: publish v1.2`; the workflow computes the next tag.
+# The release job waits for the Windows, macOS, and Linux builds to succeed.
 # Tag v*: also package (.dmg / portable .zip / .AppImage + sources tarball),
 # checksum them, and publish a GitHub Release.
 on:
