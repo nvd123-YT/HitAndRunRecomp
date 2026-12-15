@@ -412,8 +412,18 @@ jobs:
                                     stderr=subprocess.STDOUT)
               if out.returncode or "not found" in out.stdout:
                   raise SystemExit(f"post-relocation audit failed for {binary}:\\n{out.stdout}")
-          if not any(p.name.startswith("libSDL2_ttf") for p in libdir.iterdir()):
-              raise SystemExit("SDL2_ttf was not bundled; refusing incomplete AppImage")
+          # SDL2_ttf may be statically linked by the fetched SDL_ttf
+          # fallback (the build log confirms that target is built locally).
+          # If it is dynamically linked, it is in DT_NEEDED and the recursive
+          # ldd staging plus post-relocation audit above guarantees it and its
+          # transitive dependencies are bundled. Do not require a separate
+          # .so file when the launcher has no SDL2_ttf runtime dependency.
+          needed = subprocess.run(["patchelf", "--print-needed",
+                                   str(root/"usr/bin/HitAndRunRecompLauncher")],
+                                  check=True, text=True, capture_output=True).stdout.splitlines()
+          if any("SDL2_ttf" in name for name in needed):
+              if not any("SDL2_ttf" in p.name for p in libdir.iterdir()):
+                  raise SystemExit("SDL2_ttf is dynamically required but missing from AppImage")
           print(f"Bundled and audited {len(seen)} ELF files")
           PYEOF
           cat > AppDir/hitandrun.desktop <<'EOF'
