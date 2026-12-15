@@ -175,10 +175,17 @@ jobs:
         run: |
           cd dist && zip -r ../HitAndRunRecomp-macos-arm64.zip \
             HitAndRunRecomp.app recomplauncher.json Sources-xboxrecomp-notes.txt
+      - name: Create macOS DMG
+        run: |
+          hdiutil create -volname "Hit & Run Recomp" -srcfolder dist/HitAndRunRecomp.app \
+            -ov -format UDZO dist/HitAndRunRecomp-macos-arm64.dmg
+          hdiutil verify dist/HitAndRunRecomp-macos-arm64.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: HitAndRunRecomp-macos-arm64
-          path: HitAndRunRecomp-macos-arm64.zip
+          path: |
+            HitAndRunRecomp-macos-arm64.zip
+            dist/HitAndRunRecomp-macos-arm64.dmg
 
   windows:
     runs-on: windows-latest
@@ -497,6 +504,7 @@ jobs:
           generate_release_notes: true
           files: |
             artifacts/**/*.zip
+            artifacts/**/*.dmg
             artifacts/**/*.AppImage
             artifacts/**/*.tar.gz
             HitAndRunRecomp-Sources.tar.gz
