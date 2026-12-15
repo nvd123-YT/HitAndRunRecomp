@@ -357,6 +357,10 @@ jobs:
         run: |
           set -e
           mkdir -p AppDir/usr/bin AppDir/usr/lib
+          # SDL_ttf is also loaded by name at runtime (dlopen), so ldd on the
+          # two main executables cannot discover it. Stage it explicitly and
+          # let the recursive walker collect its own dependencies.
+          cp -L /usr/lib/x86_64-linux-gnu/libSDL2_ttf-2.0.so.0 AppDir/usr/lib/
           cp build/simpsons_hit_and_run_recomp AppDir/usr/bin/
           cp build-launcher/hr_launcher AppDir/usr/bin/HitAndRunRecompLauncher
           cp packaging/recomplauncher.json AppDir/usr/bin/
@@ -389,8 +393,7 @@ jobs:
                       if not name.startswith(system):
                           found.append((name, pathlib.Path(match.group(1)).resolve()))
               return found
-          queue = [root/"usr/bin/simpsons_hit_and_run_recomp",
-                   root/"usr/bin/HitAndRunRecompLauncher"]
+          queue = [p for p in root.rglob("*") if is_elf(p)]
           seen = set()
           while queue:
               binary = queue.pop(0).resolve()
