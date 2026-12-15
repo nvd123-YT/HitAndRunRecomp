@@ -103,18 +103,30 @@ jobs:
             [ -f "$lib" ] || continue
             install_name_tool -add_rpath "@executable_path/../Frameworks" "$lib" || true
           done
-          # Audit: no absolute brew refs may remain, and every
-          # @executable_path/../Frameworks reference must exist.
-          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -Fq "${BREW_PREFIX}/"; then
-            echo "ERROR: absolute homebrew library refs remain"; exit 1
-          fi
+          # Audit every executable and dylib. System paths are allowed;
+          # all private dependencies must resolve to the staged Frameworks
+          # directory or alongside the referring binary.
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
             [ -f "$f" ] || continue
-            for dep in $(otool -L "$f" 2>/dev/null | awk '{print $1}' | grep -E '^(@executable_path/../Frameworks/|@rpath/)'); do
-              rel=${dep##*/}
-              if [ ! -f "$APP/Contents/Frameworks/$rel" ]; then
-                echo "ERROR: missing bundled library $rel referenced by $f"; exit 1
-              fi
+            file -b "$f" | grep -q 'Mach-O' || continue
+            if ! lipo -archs "$f" | grep -q 'arm64'; then
+              echo "ERROR: non-arm64 Mach-O in Apple Silicon bundle: $f"; exit 1
+            fi
+            for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
+              case "$dep" in
+                /usr/lib/*|/System/Library/*) ;;
+                @rpath/*)
+                  rel=${dep##*/}
+                  [ -f "$APP/Contents/Frameworks/$rel" ] || { echo "ERROR: unresolved @rpath dependency $dep from $f"; exit 1; } ;;
+                @executable_path/*)
+                  rel=${dep#@executable_path/}
+                  [ -f "$APP/Contents/MacOS/$rel" ] || [ -f "$APP/Contents/Frameworks/${rel##*/}" ] || { echo "ERROR: unresolved @executable_path dependency $dep from $f"; exit 1; } ;;
+                @loader_path/*)
+                  rel=${dep#@loader_path/}
+                  [ -f "$(dirname "$f")/$rel" ] || [ -f "$APP/Contents/Frameworks/${rel##*/}" ] || { echo "ERROR: unresolved @loader_path dependency $dep from $f"; exit 1; } ;;
+                *)
+                  echo "ERROR: unsupported or non-system absolute dependency $dep from $f"; exit 1 ;;
+              esac
             done
           done
           echo "bundle library audit passed"
