@@ -314,11 +314,16 @@ jobs:
                       match = re.match(r"\s*(/[^\s]+)", line)
                   if not match:
                       continue
+                  requested_name = os.path.basename(match.group(1))
                   source = os.path.realpath(match.group(1))
-                  name = os.path.basename(source)
-                  if name.startswith(system_prefixes) or source in copied:
+                  if requested_name.startswith(system_prefixes):
                       continue
-                  shutil.copy2(source, os.path.join("AppDir/usr/lib", name))
+                  destination = os.path.join("AppDir/usr/lib", requested_name)
+                  # Preserve the SONAME requested by DT_NEEDED. realpath()
+                  # may resolve libfoo.so.1 to libfoo.so.1.2.3; copying only
+                  # the resolved basename breaks the loader after relocation.
+                  if not os.path.exists(destination):
+                      shutil.copy2(source, destination)
                   copied.add(source)
           if not any(name.startswith("libSDL2_ttf") for name in os.listdir("AppDir/usr/lib")):
               raise SystemExit("SDL2_ttf was not bundled; refusing incomplete AppImage")
