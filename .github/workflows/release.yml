@@ -59,7 +59,7 @@ jobs:
           # binaries (transitively) reference, BY RECORDED INSTALL NAME
           # (a name-based find loop misses libcrypto/libepoxy/libSDL3
           # and mismatches versioned names -> dyld failures on launch).
-          for pass in 1 2 3 4; do
+          for pass in $(seq 1 12); do
             for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
               [ -f "$f" ] || continue
               otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep "^${BREW_PREFIX}/" | while read -r dep; do
@@ -105,7 +105,7 @@ jobs:
           done
           # Audit: no absolute brew refs may remain, and every
           # @executable_path/../Frameworks reference must exist.
-          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^${BREW_PREFIX}/'; then
+          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -Fq "${BREW_PREFIX}/"; then
             echo "ERROR: absolute homebrew library refs remain"; exit 1
           fi
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
@@ -342,67 +342,61 @@ jobs:
           cp build-launcher/hr_launcher AppDir/usr/bin/HitAndRunRecompLauncher
           cp packaging/recomplauncher.json AppDir/usr/bin/
           cp packaging/recomplauncher.json AppDir/
-          # Bundle the complete non-glibc runtime dependency closure for both
-          # executables. This includes SDL2_ttf, FreeType, image codecs and
-          # other transitive libraries; never silently omit a failed copy.
-          for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
-            ldd "$exe" | tee -a /tmp/hitr-dependencies.txt
-          done
+          # Recursively stage every non-glibc dependency of both executables
+          # and every library they load. Preserve each DT_NEEDED name (not
+          # just realpath's versioned basename) and audit after relocation.
           python3 - <<'PYEOF'
-          import os, re, shutil, subprocess
-          binaries = [
-              "AppDir/usr/bin/simpsons_hit_and_run_recomp",
-              "AppDir/usr/bin/HitAndRunRecompLauncher",
-          ]
-          system_prefixes = (
-              "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
-              "libresolv.so", "libutil.so", "ld-linux", "linux-vdso",
-          )
-          copied = set()
-          for binary in binaries:
-              output = subprocess.check_output(["ldd", binary], text=True)
-              if "not found" in output:
-                  raise SystemExit(f"Unresolved dependency in {binary}:\\n{output}")
-              for line in output.splitlines():
-                  match = re.search(r"=>\s+(/[^\s]+)", line)
-                  if not match:
-                      match = re.match(r"\s*(/[^\s]+)", line)
-                  if not match:
-                      continue
-                  requested_name = os.path.basename(match.group(1))
-                  source = os.path.realpath(match.group(1))
-                  if requested_name.startswith(system_prefixes):
-                      continue
-                  destination = os.path.join("AppDir/usr/lib", requested_name)
-                  # Preserve the SONAME requested by DT_NEEDED. realpath()
-                  # may resolve libfoo.so.1 to libfoo.so.1.2.3; copying only
-                  # the resolved basename breaks the loader after relocation.
-                  if not os.path.exists(destination):
-                      shutil.copy2(source, destination)
-                  copied.add(source)
-          if not any(name.startswith("libSDL2_ttf") for name in os.listdir("AppDir/usr/lib")):
+          import os, pathlib, re, shutil, subprocess
+          root = pathlib.Path("AppDir").resolve()
+          libdir = root / "usr/lib"
+          system = ("libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
+                    "libresolv.so", "libutil.so", "ld-linux", "linux-vdso", "libnss_")
+          def is_elf(p):
+              try: return p.is_file() and p.open("rb").read(4) == b"\\x7fELF"
+              except OSError: return False
+          def dependencies(binary):
+              out = subprocess.run(["ldd", str(binary)], text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
+              if out.returncode and "not a dynamic executable" not in out.stdout:
+                  raise SystemExit(f"ldd failed for {binary}:\\n{out.stdout}")
+              if "not found" in out.stdout:
+                  raise SystemExit(f"unresolved dependency in {binary}:\\n{out.stdout}")
+              found = []
+              for line in out.stdout.splitlines():
+                  match = re.search(r"=>\\s+(/[^\\s]+)", line)
+                  if not match: match = re.match(r"\\s*(/[^\\s]+)", line)
+                  if match:
+                      name = line.strip().split()[0]
+                      if not name.startswith(system):
+                          found.append((name, pathlib.Path(match.group(1)).resolve()))
+              return found
+          queue = [root/"usr/bin/simpsons_hit_and_run_recomp",
+                   root/"usr/bin/HitAndRunRecompLauncher"]
+          seen = set()
+          while queue:
+              binary = queue.pop(0).resolve()
+              if binary in seen: continue
+              seen.add(binary)
+              for name, source in dependencies(binary):
+                  if not source.is_file():
+                      raise SystemExit(f"dependency source missing: {name} -> {source}")
+                  dest = libdir/name
+                  if not dest.exists():
+                      shutil.copy2(source, dest)
+                      queue.append(dest)
+          for binary in [p for p in root.rglob("*") if is_elf(p)]:
+              rel = os.path.relpath(libdir, binary.parent)
+              rpath = "$ORIGIN" if rel == "." else "$ORIGIN/" + rel
+              subprocess.run(["patchelf", "--set-rpath", rpath, str(binary)], check=True)
+          for binary in [p for p in root.rglob("*") if is_elf(p)]:
+              out = subprocess.run(["ldd", str(binary)], text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
+              if out.returncode or "not found" in out.stdout:
+                  raise SystemExit(f"post-relocation audit failed for {binary}:\\n{out.stdout}")
+          if not any(p.name.startswith("libSDL2_ttf") for p in libdir.iterdir()):
               raise SystemExit("SDL2_ttf was not bundled; refusing incomplete AppImage")
+          print(f"Bundled and audited {len(seen)} ELF files")
           PYEOF
-          # Only patch ELF executables. AppDir/usr/bin also contains
-          # recomplauncher.json, which is data and must never be passed to patchelf.
-          for f in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
-            file "$f" | grep -q 'ELF .*executable' || { echo "Expected ELF executable: $f"; file "$f"; exit 1; }
-            patchelf --set-rpath '$ORIGIN/../lib' "$f"
-          done
-          # Some .so* files can be linker scripts or non-ELF metadata.
-          # Restrict patchelf to actual ELF shared objects.
-          while IFS= read -r -d '' f; do
-            if file -b "$f" | grep -q '^ELF '; then
-              patchelf --set-rpath '$ORIGIN' "$f"
-            fi
-          done < <(find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -print0)
-          # Re-resolve after relocation; fail if any bundled dependency is missing.
-          for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
-            if ldd "$exe" | grep -q 'not found'; then
-              ldd "$exe"
-              echo "ERROR: unresolved dependency after AppDir staging"; exit 1
-            fi
-          done
           cat > AppDir/hitandrun.desktop <<'EOF'
           [Desktop Entry]
           Type=Application
@@ -426,9 +420,6 @@ jobs:
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O /tmp/appimagetool
           chmod +x /tmp/appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir HitAndRunRecomp-Linux-x64.AppImage
-          if ldd AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher 2>/dev/null | grep -q "not found"; then
-            echo "ERROR: unresolved libraries in AppDir"; exit 1
-          fi
           cp -r AppDir HitAndRunRecomp-Linux-x64
           tar -czf HitAndRunRecomp-Linux-x64.tar.gz HitAndRunRecomp-Linux-x64
       - uses: actions/upload-artifact@v4
