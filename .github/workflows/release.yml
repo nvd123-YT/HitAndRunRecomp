@@ -249,12 +249,29 @@ jobs:
           if (!(Test-Path $vswhere)) { throw "vswhere.exe not found" }
           $vs = & $vswhere -latest -products * -property installationPath
           if (!$vs) { throw "Visual Studio installation path not found" }
-          $crtRoot = Join-Path $vs "VC/Redist/MSVC"
-          $crtDir = Get-ChildItem $crtRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          if (!$crtDir) { throw "MSVC CRT redistributable directory not found" }
-          $crt = Get-ChildItem (Join-Path $crtDir.FullName "x64") -Directory |
-            Where-Object { $_.Name -like "Microsoft.VC*.CRT" } | Select-Object -First 1
-          if (!$crt) { throw "MSVC x64 CRT DLL directory not found" }
+          # VS 2026 uses a newer redist directory layout (for example
+          # v145) that is not necessarily the first version-sorted folder.
+          # Search the actual installed redist tree for the x64 CRT payload.
+          $crtRoots = @()
+          if ($env:VCToolsRedistDir -and (Test-Path $env:VCToolsRedistDir)) {
+            $crtRoots += $env:VCToolsRedistDir
+          }
+          $crtRoots += (Join-Path $vs "VC/Redist/MSVC")
+          $crt = $null
+          foreach ($root in ($crtRoots | Select-Object -Unique)) {
+            if (!(Test-Path $root)) { continue }
+            $crt = Get-ChildItem $root -Recurse -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -like "Microsoft.VC*.CRT" -and $_.FullName -match "[\\/]x64[\\/]" } |
+              Where-Object {
+                (Test-Path (Join-Path $_.FullName "vcruntime140.dll")) -and
+                (Test-Path (Join-Path $_.FullName "msvcp140.dll"))
+              } | Select-Object -First 1
+            if ($crt) { break }
+          }
+          if (!$crt) {
+            throw "Could not locate x64 Microsoft.VC*.CRT containing vcruntime140.dll and msvcp140.dll. VCToolsRedistDir=$env:VCToolsRedistDir"
+          }
+          Write-Host "Bundling MSVC runtime from $($crt.FullName)"
           Get-ChildItem $crt.FullName -Filter *.dll -File | Copy-Item -Destination dist/
 
           foreach ($required in @("SDL2.dll", "SDL2_ttf.dll", "freetype.dll", "vcruntime140.dll", "msvcp140.dll")) {
