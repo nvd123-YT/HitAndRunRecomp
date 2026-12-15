@@ -247,7 +247,8 @@ jobs:
               ForEach-Object { if ($_ -match "^\s+([A-Za-z0-9_.-]+\.dll)\s*$") { $Matches[1] } }
             foreach ($dll in $imports) {
               $isWindowsApiSet = $dll -match "^(api-ms-win-|ext-ms-win-)"
-              if (!$isWindowsApiSet -and $dll -notin $systemDlls -and !(Test-Path (Join-Path dist $dll))) {
+              $isWindowsSystemDll = Test-Path (Join-Path "$env:WINDIR/System32" $dll)
+              if (!$isWindowsApiSet -and !$isWindowsSystemDll -and !(Test-Path (Join-Path dist $dll))) {
                 throw "Unbundled dependency $dll imported by $exe"
               }
             }
@@ -325,7 +326,7 @@ jobs:
           for f in AppDir/usr/bin/*; do
             patchelf --set-rpath '$ORIGIN/../lib' "$f"
           done
-          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \\;
+          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} +
           # Re-resolve after relocation; fail if any bundled dependency is missing.
           for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
             if ldd "$exe" | grep -q 'not found'; then
