@@ -366,7 +366,7 @@ jobs:
                   match = re.search(r"=>\\s+(/[^\\s]+)", line)
                   if not match: match = re.match(r"\\s*(/[^\\s]+)", line)
                   if match:
-                      name = line.strip().split()[0]
+                      name = os.path.basename(line.strip().split()[0])
                       if not name.startswith(system):
                           found.append((name, pathlib.Path(match.group(1)).resolve()))
               return found
