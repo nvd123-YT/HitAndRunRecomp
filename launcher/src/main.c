@@ -20,6 +20,7 @@
  *   build/         on-demand game build output
  */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #define strncasecmp _strnicmp
 #define popen _popen
 #define pclose _pclose
+#include <process.h>
 #ifndef S_ISREG
 #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 #endif
@@ -495,6 +497,7 @@ static void pref_join(char *out, size_t n, const char *name)
 static int find_game_bin(char *out, size_t n)
 {
     char cand[1024];
+    char build_dir[1024];
     const char *names[] = {
 #ifdef _WIN32
         "\\simpsons_hit_and_run_recomp.exe", "\\HitAndRunRecomp.exe",
@@ -520,13 +523,13 @@ static int find_game_bin(char *out, size_t n)
                     g_base, cand, stat(cand, &st));
         if (stat(cand, &st) == 0) { snprintf(out, n, "%s", cand); return 1; }
     }
-    /* Built on demand into the pref dir. */
-    pref_join(cand, sizeof cand, "build");
+    /* Built on demand into the pref dir. Keep source and destination
+     * separate: overlapping snprintf/join_path buffers are undefined. */
+    pref_join(build_dir, sizeof build_dir, "build");
 #ifdef _WIN32
-    join_path(cand, sizeof cand, cand, "simpsons_hit_and_run_recomp.exe");
+    join_path(cand, sizeof cand, build_dir, "simpsons_hit_and_run_recomp.exe");
 #else
-    { char t[1024]; join_path(t, sizeof t, cand, "simpsons_hit_and_run_recomp");
-      snprintf(cand, sizeof cand, "%s", t); }
+    join_path(cand, sizeof cand, build_dir, "simpsons_hit_and_run_recomp");
 #endif
     if (stat(cand, &st) == 0) { snprintf(out, n, "%s", cand); return 1; }
     /* Dev layouts: <repo>/build-macos etc. relative to the launcher. */
@@ -839,16 +842,38 @@ static void launch_game(void)
         default: setenv("RECOMP_VBLANK", "paced", 1); setenv("RECOMP_VBLANK_HZ", "60", 1); break;
         }
     }
-    snprintf(cmd, sizeof cmd, "\"%s\" \"%s\" \"%s\"", bin, xbe, dir);
     log_line("Launching game...");
     settings_save();
 #ifdef _WIN32
-    _putenv_s("RECOMP_USB", "1"); /* (setenv above already covers MSVC CRT) */
-#endif
+    {
+        /* Do not route Windows paths through cmd.exe. system() makes paths
+         * containing shell metacharacters or percent signs fragile and can
+         * produce Windows' misleading "filename/directory/volume label"
+         * syntax error. _spawnv passes each path as a distinct argument. */
+        const char *game_argv[] = { bin, xbe, dir, NULL };
+        int status;
+        _putenv_s("RECOMP_USB", "1"); /* set_env above handles the other vars */
+        errno = 0;
+        status = _spawnv(_P_WAIT, bin, game_argv);
+        if (status == -1) {
+            char msg[256];
+            snprintf(msg, sizeof msg,
+                     "Could not start the game executable (errno %d: %s). Check its path and permissions.",
+                     errno, strerror(errno));
+            log_line(msg);
+        } else if (status != 0) {
+            log_line("Game exited with an error (see its console output).");
+        } else {
+            log_line("Game exited.");
+        }
+    }
+#else
+    snprintf(cmd, sizeof cmd, "\"%s\" \"%s\" \"%s\"", bin, xbe, dir);
     if (system(cmd) != 0)
         log_line("Game exited with an error (see its console output).");
     else
         log_line("Game exited.");
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -1592,18 +1617,25 @@ int main(int argc, char **argv)
             size_t len;
             snprintf(g_pref, sizeof g_pref, "%s", rd);
             len = strlen(g_pref);
-            if (len && g_pref[len - 1] != '/')
+            if (len && g_pref[len - 1] != '/' && g_pref[len - 1] != '\\') {
+#ifdef _WIN32
+                strncat(g_pref, "\\", sizeof g_pref - strlen(g_pref) - 1);
+#else
                 strncat(g_pref, "/", sizeof g_pref - strlen(g_pref) - 1);
+#endif
+            }
             mkdir_p(g_pref);
         }
     }
     {
         const char *base = SDL_GetBasePath();
         snprintf(g_base, sizeof g_base, "%s", base ? base : "./");
-        /* strip trailing slash for join_path consistency */
+        /* Strip either native or alternate trailing separator. SDL returns
+         * a trailing backslash on Windows; leaving it here made the Windows
+         * executable candidates start with a doubled separator. */
         size_t len = strlen(g_base);
-        if (len > 1 && g_base[len - 1] == '/')
-            g_base[len - 1] = 0;
+        while (len > 1 && (g_base[len - 1] == '/' || g_base[len - 1] == '\\'))
+            g_base[--len] = 0;
     }
     g_log_lock = SDL_CreateMutex();
     settings_load();
