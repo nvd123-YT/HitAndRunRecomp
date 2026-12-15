@@ -62,7 +62,7 @@ jobs:
           for pass in 1 2 3 4; do
             for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
               [ -f "$f" ] || continue
-              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^${BREW_PREFIX}/' | while read -r dep; do
+              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep "^${BREW_PREFIX}/" | while read -r dep; do
                 base=$(basename "$dep")
                 [ -f "$APP/Contents/Frameworks/$base" ] || cp -L "$dep" "$APP/Contents/Frameworks/$base"
               done
@@ -70,7 +70,7 @@ jobs:
               # show an absolute brew path; collect them by basename.
               otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^@rpath/' | sed 's|@rpath/||' | while read -r base; do
                 if [ ! -f "$APP/Contents/Frameworks/$base" ]; then
-                  src=$(find ${BREW_PREFIX}/lib ${BREW_PREFIX}/opt/*/lib -maxdepth 1 -name "$base" 2>/dev/null | head -1)
+                  src=$(find "${BREW_PREFIX}/lib" "${BREW_PREFIX}"/opt/*/lib -maxdepth 1 -name "$base" 2>/dev/null | head -1)
                   [ -n "$src" ] && cp -L "$src" "$APP/Contents/Frameworks/$base" || true
                 fi
               done
@@ -78,7 +78,7 @@ jobs:
           done
           # SDL2 from brew is sdl2-compat: it dlopen()s libSDL3 at
           # runtime, which never appears in otool -L. Copy it too.
-          for cand in ${BREW_PREFIX}/lib/libSDL3.0.dylib ${BREW_PREFIX}/opt/sdl3/lib/libSDL3.0.dylib; do
+          for cand in "${BREW_PREFIX}/lib/libSDL3.0.dylib" "${BREW_PREFIX}/opt/sdl3/lib/libSDL3.0.dylib"; do
             if [ -f "$cand" ]; then cp -L "$cand" "$APP/Contents/Frameworks/"; break; fi
           done
           # sdl2-compat dlopen()s the UNVERSIONED name libSDL3.dylib;
@@ -89,7 +89,7 @@ jobs:
           # Rewrite every recorded brew path to the bundle Frameworks.
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
             [ -f "$f" ] || continue
-            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^${BREW_PREFIX}/' | while read -r dep; do
+            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep "^${BREW_PREFIX}/" | while read -r dep; do
               install_name_tool -change "$dep" "@executable_path/../Frameworks/$(basename "$dep")" "$f" || true
             done
           done
@@ -308,9 +308,9 @@ jobs:
               if "not found" in output:
                   raise SystemExit(f"Unresolved dependency in {binary}:\\n{output}")
               for line in output.splitlines():
-                  match = re.search(r"=>\\s+(/[^\\s]+)", line)
+                  match = re.search(r"=>\s+(/[^\s]+)", line)
                   if not match:
-                      match = re.match(r"\\s*(/[^\\s]+)", line)
+                      match = re.match(r"\s*(/[^\s]+)", line)
                   if not match:
                       continue
                   source = os.path.realpath(match.group(1))
@@ -325,7 +325,7 @@ jobs:
           for f in AppDir/usr/bin/*; do
             patchelf --set-rpath '$ORIGIN/../lib' "$f"
           done
-          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} ;
+          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \\;
           # Re-resolve after relocation; fail if any bundled dependency is missing.
           for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
             if ldd "$exe" | grep -q 'not found'; then
