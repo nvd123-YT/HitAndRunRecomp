@@ -31,7 +31,11 @@ jobs:
         with:
           submodules: recursive
       - name: Install dependencies
-        run: brew install cmake ninja sdl2 sdl2_ttf freetype libepoxy
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64" || { echo "This artifact is specifically Apple Silicon arm64; runner architecture was $(uname -m)"; exit 1; }
+          brew install cmake ninja sdl2 sdl2_ttf freetype libepoxy
+          echo "BREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Build game
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -58,7 +62,7 @@ jobs:
           for pass in 1 2 3 4; do
             for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
               [ -f "$f" ] || continue
-              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^/opt/homebrew/' | while read -r dep; do
+              otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^${BREW_PREFIX}/' | while read -r dep; do
                 base=$(basename "$dep")
                 [ -f "$APP/Contents/Frameworks/$base" ] || cp -L "$dep" "$APP/Contents/Frameworks/$base"
               done
@@ -66,7 +70,7 @@ jobs:
               # show an absolute brew path; collect them by basename.
               otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^@rpath/' | sed 's|@rpath/||' | while read -r base; do
                 if [ ! -f "$APP/Contents/Frameworks/$base" ]; then
-                  src=$(find /opt/homebrew/lib /opt/homebrew/opt/*/lib -maxdepth 1 -name "$base" 2>/dev/null | head -1)
+                  src=$(find ${BREW_PREFIX}/lib ${BREW_PREFIX}/opt/*/lib -maxdepth 1 -name "$base" 2>/dev/null | head -1)
                   [ -n "$src" ] && cp -L "$src" "$APP/Contents/Frameworks/$base" || true
                 fi
               done
@@ -74,7 +78,7 @@ jobs:
           done
           # SDL2 from brew is sdl2-compat: it dlopen()s libSDL3 at
           # runtime, which never appears in otool -L. Copy it too.
-          for cand in /opt/homebrew/lib/libSDL3.0.dylib /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib; do
+          for cand in ${BREW_PREFIX}/lib/libSDL3.0.dylib ${BREW_PREFIX}/opt/sdl3/lib/libSDL3.0.dylib; do
             if [ -f "$cand" ]; then cp -L "$cand" "$APP/Contents/Frameworks/"; break; fi
           done
           # sdl2-compat dlopen()s the UNVERSIONED name libSDL3.dylib;
@@ -85,7 +89,7 @@ jobs:
           # Rewrite every recorded brew path to the bundle Frameworks.
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
             [ -f "$f" ] || continue
-            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^/opt/homebrew/' | while read -r dep; do
+            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | grep '^${BREW_PREFIX}/' | while read -r dep; do
               install_name_tool -change "$dep" "@executable_path/../Frameworks/$(basename "$dep")" "$f" || true
             done
           done
@@ -101,7 +105,7 @@ jobs:
           done
           # Audit: no absolute brew refs may remain, and every
           # @executable_path/../Frameworks reference must exist.
-          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^/opt/homebrew/'; then
+          if otool -L "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"* 2>/dev/null | grep -q '^${BREW_PREFIX}/'; then
             echo "ERROR: absolute homebrew library refs remain"; exit 1
           fi
           for f in "$APP/Contents/MacOS/"* "$APP/Contents/Frameworks/"*; do
@@ -282,11 +286,52 @@ jobs:
           cp build-launcher/hr_launcher AppDir/usr/bin/HitAndRunRecompLauncher
           cp packaging/recomplauncher.json AppDir/usr/bin/
           cp packaging/recomplauncher.json AppDir/
-          cp /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so* AppDir/usr/lib/ 2>/dev/null || \
-            cp "$(ldconfig -p | awk '/libSDL2-2.0.so/{print $4; exit}')" AppDir/usr/lib/
-          cp "$(ldconfig -p | awk '/libSDL2_ttf-2.0.so/{print $4; exit}')" AppDir/usr/lib/ 2>/dev/null || true
+          # Bundle the complete non-glibc runtime dependency closure for both
+          # executables. This includes SDL2_ttf, FreeType, image codecs and
+          # other transitive libraries; never silently omit a failed copy.
+          for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
+            ldd "$exe" | tee -a /tmp/hitr-dependencies.txt
+          done
+          python3 - <<'PYEOF'
+          import os, re, shutil, subprocess
+          binaries = [
+              "AppDir/usr/bin/simpsons_hit_and_run_recomp",
+              "AppDir/usr/bin/HitAndRunRecompLauncher",
+          ]
+          system_prefixes = (
+              "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
+              "libresolv.so", "libutil.so", "ld-linux", "linux-vdso",
+          )
+          copied = set()
+          for binary in binaries:
+              output = subprocess.check_output(["ldd", binary], text=True)
+              if "not found" in output:
+                  raise SystemExit(f"Unresolved dependency in {binary}:\\n{output}")
+              for line in output.splitlines():
+                  match = re.search(r"=>\\s+(/[^\\s]+)", line)
+                  if not match:
+                      match = re.match(r"\\s*(/[^\\s]+)", line)
+                  if not match:
+                      continue
+                  source = os.path.realpath(match.group(1))
+                  name = os.path.basename(source)
+                  if name.startswith(system_prefixes) or source in copied:
+                      continue
+                  shutil.copy2(source, os.path.join("AppDir/usr/lib", name))
+                  copied.add(source)
+          if not any(name.startswith("libSDL2_ttf") for name in os.listdir("AppDir/usr/lib")):
+              raise SystemExit("SDL2_ttf was not bundled; refusing incomplete AppImage")
+          PYEOF
           for f in AppDir/usr/bin/*; do
-            patchelf --set-rpath '$ORIGIN/../lib' "$f" || true
+            patchelf --set-rpath '$ORIGIN/../lib' "$f"
+          done
+          find AppDir/usr/lib -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} ;
+          # Re-resolve after relocation; fail if any bundled dependency is missing.
+          for exe in AppDir/usr/bin/simpsons_hit_and_run_recomp AppDir/usr/bin/HitAndRunRecompLauncher; do
+            if ldd "$exe" | grep -q 'not found'; then
+              ldd "$exe"
+              echo "ERROR: unresolved dependency after AppDir staging"; exit 1
+            fi
           done
           cat > AppDir/hitandrun.desktop <<'EOF'
           [Desktop Entry]
