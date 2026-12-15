@@ -195,32 +195,60 @@ jobs:
       - name: Build game
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="C:\vcpkg\scripts\buildsystems\vcpkg.cmake"
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build --parallel 4
       - name: Build launcher
         run: |
           cmake -B build-launcher -S launcher -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="C:\vcpkg\scripts\buildsystems\vcpkg.cmake"
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build-launcher --parallel 4
       - name: Stage portable zip
-        shell: bash
+        shell: pwsh
         run: |
-          set -e
-          mkdir -p dist
-          cp build/simpsons_hit_and_run_recomp.exe dist/
-          cp build-launcher/HitAndRunRecompLauncher.exe dist/
-          cp packaging/recomplauncher.json dist/
-          for dll in SDL2.dll SDL2_ttf.dll freetype.dll; do
-            cp "C:/vcpkg/installed/x64-windows/bin/$dll" dist/ || true
-          done
-          # MSVC runtime: portable zip must run without a redist install.
-          for dll in vcruntime140.dll msvcp140.dll; do
-            cp "C:/Windows/System32/$dll" dist/ || \
-              cp "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC/"*/x64/$dll dist/ 2>/dev/null || true
-          done
-          ls -la dist
-          cd dist && zip -r ../HitAndRunRecomp-Windows-x64.zip . || python -c \
-            "import shutil; shutil.make_archive('../HitAndRunRecomp-Windows-x64','zip','.')"
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/simpsons_hit_and_run_recomp.exe dist/
+          Copy-Item build-launcher/HitAndRunRecompLauncher.exe dist/
+          Copy-Item packaging/recomplauncher.json dist/
+
+          # Stage every vcpkg runtime DLL so transitive SDL2_ttf dependencies
+          # (FreeType, HarfBuzz, PNG, Brotli, zlib, etc.) are not omitted.
+          $vcpkgBin = Join-Path $env:VCPKG_ROOT "installed/x64-windows/bin"
+          $runtimeDlls = @(Get-ChildItem -Path $vcpkgBin -Filter *.dll -File)
+          if ($runtimeDlls.Count -eq 0) { throw "No vcpkg runtime DLLs found in $vcpkgBin" }
+          $runtimeDlls | Copy-Item -Destination dist/
+
+          # Bundle the matching MSVC CRT instead of silently ignoring failures.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path $vswhere)) { throw "vswhere.exe not found" }
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (!$vs) { throw "Visual Studio installation path not found" }
+          $crtRoot = Join-Path $vs "VC/Redist/MSVC"
+          $crtDir = Get-ChildItem $crtRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (!$crtDir) { throw "MSVC CRT redistributable directory not found" }
+          $crt = Get-ChildItem (Join-Path $crtDir.FullName "x64") -Directory |
+            Where-Object { $_.Name -like "Microsoft.VC*.CRT" } | Select-Object -First 1
+          if (!$crt) { throw "MSVC x64 CRT DLL directory not found" }
+          Get-ChildItem $crt.FullName -Filter *.dll -File | Copy-Item -Destination dist/
+
+          foreach ($required in @("SDL2.dll", "SDL2_ttf.dll", "freetype.dll", "vcruntime140.dll", "msvcp140.dll")) {
+            if (!(Test-Path (Join-Path dist $required))) { throw "Required DLL missing: $required" }
+          }
+
+          # Fail packaging if either executable imports a non-system DLL that
+          # is not actually present beside it in the portable distribution.
+          $systemDlls = @("KERNEL32.dll","USER32.dll","GDI32.dll","ADVAPI32.dll","SHELL32.dll","OLE32.dll","OLEAUT32.dll","COMDLG32.dll","WINMM.dll","WS2_32.dll","VERSION.dll","SETUPAPI.dll","CRYPT32.dll","BCRYPT.dll","D3D11.dll","DXGI.dll","DXGUID.dll","DBGHELP.dll","UCRTBASE.dll","api-ms-win-crt-runtime-l1-1-0.dll","api-ms-win-crt-heap-l1-1-0.dll","api-ms-win-crt-stdio-l1-1-0.dll","api-ms-win-crt-string-l1-1-0.dll")
+          foreach ($exe in @("dist/simpsons_hit_and_run_recomp.exe", "dist/HitAndRunRecompLauncher.exe")) {
+            $imports = (& dumpbin /nologo /dependents $exe) |
+              ForEach-Object { if ($_ -match "^\s+([A-Za-z0-9_.-]+\.dll)\s*$") { $Matches[1] } }
+            foreach ($dll in $imports) {
+              if ($dll -notin $systemDlls -and !(Test-Path (Join-Path dist $dll))) {
+                throw "Unbundled dependency $dll imported by $exe"
+              }
+            }
+          }
+          Get-ChildItem dist | Format-Table Name,Length
+          Compress-Archive -Path dist/* -DestinationPath HitAndRunRecomp-Windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: HitAndRunRecomp-Windows-x64
