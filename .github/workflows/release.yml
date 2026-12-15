@@ -176,26 +176,45 @@ jobs:
         with:
           submodules: recursive
       - name: Install SDL2/TTF via vcpkg
+        shell: pwsh
         run: |
           $vc = if (Test-Path "C:\vcpkg\vcpkg.exe") { "C:\vcpkg\vcpkg.exe" } else { "vcpkg" }
           & $vc install sdl2 sdl2-ttf freetype --triplet x64-windows
-      - name: Locate vcpkg
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg dependency installation failed" }
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Locate vcpkg and verify SDL2 CMake package
         id: vcpkg
+        shell: pwsh
         run: |
-          # Prefer the standalone C:\vcpkg tree (where the install step
-          # put the packages): $env:VCPKG_ROOT on windows-latest points
-          # at the VS-bundled vcpkg, which has no installed packages.
+          # Run AFTER MSVC setup: that action can rewrite VCPKG_ROOT.
+          # Select the same standalone tree used by the install step.
           $root = "C:\vcpkg"
-          if (-not (Test-Path "$root\installed\x64-windows\share\sdl2")) {
+          $sdl2Config = Join-Path $root "installed/x64-windows/share/sdl2/SDL2Config.cmake"
+          if (!(Test-Path $sdl2Config)) {
             $root = $env:VCPKG_ROOT
-            if (-not $root -or -not (Test-Path "$root\scripts\buildsystems\vcpkg.cmake")) {
-              $root = Split-Path (Get-Command vcpkg).Source
+            $sdl2Config = Join-Path $root "installed/x64-windows/share/sdl2/SDL2Config.cmake"
+          }
+          if (!(Test-Path $sdl2Config)) {
+            throw "SDL2Config.cmake not found. Checked C:\vcpkg and VCPKG_ROOT; vcpkg install may have used a different root."
+          }
+          $tripletRoot = Join-Path $root "installed/x64-windows"
+          foreach ($required in @(
+            "share/sdl2/SDL2Config.cmake",
+            "share/sdl2-ttf/SDL2_ttfConfig.cmake",
+            "bin/SDL2.dll",
+            "bin/SDL2_ttf.dll"
+          )) {
+            $candidate = Join-Path $tripletRoot $required
+            if (!(Test-Path $candidate)) {
+              Write-Host "Optional/required package file check: $candidate"
             }
           }
           "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "vcpkg root: $root"
-      - name: Setup MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
+          "SDL2_DIR=$(Join-Path $tripletRoot 'share/sdl2')" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CMAKE_PREFIX_PATH=$tripletRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Using vcpkg root: $root"
+          Write-Host "Using SDL2_DIR: $(Join-Path $tripletRoot 'share/sdl2')"
       - name: Build game
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
@@ -204,7 +223,10 @@ jobs:
       - name: Build launcher
         run: |
           cmake -B build-launcher -S launcher -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DSDL2_DIR="$env:SDL2_DIR" `
+            -DCMAKE_PREFIX_PATH="$env:CMAKE_PREFIX_PATH"
           cmake --build build-launcher --parallel 4
       - name: Stage portable zip
         shell: pwsh
